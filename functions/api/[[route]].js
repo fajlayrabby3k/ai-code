@@ -1,4 +1,5 @@
 import {generateProposal, validPath} from '../../lib/generation.js';
+import {sanitizeSources, searchWeb} from '../../lib/web-search.js';
 
 const encoder = new TextEncoder();
 const MAX_FILE = 96 * 1024;
@@ -168,15 +169,15 @@ export async function onRequest({request, env, params, waitUntil}) {
       if (parts.length === 2 && method === 'GET') {
         const [files, messages] = await env.DB.batch([
           db('SELECT path,version FROM files WHERE project_id=? ORDER BY path', id),
-          db('SELECT role,body FROM (SELECT id,role,body FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 60) ORDER BY id', id)
+          db('SELECT role,body,sources FROM (SELECT id,role,body,sources FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 60) ORDER BY id', id)
         ]);
-        return json({...project, files: files.results, messages: messages.results});
+        return json({...project, files: files.results, messages: messages.results.map(row => ({...row, sources: JSON.parse(row.sources)}))});
       }
       if (resource === 'generate' && parts.length === 3 && method === 'POST') {
-        const {prompt, selectedPath} = await body(request);
+        const {prompt, selectedPath, webSearch = false} = await body(request);
         requireValid(typeof prompt === 'string' && prompt.trim() && prompt.length <= 1100 &&
-          (selectedPath === null || validPath(selectedPath)), 400, 'Invalid coding request.');
-        requireValid(env.AI, 503, 'Cloud coding is unavailable. Try a starter page.');
+          (selectedPath === null || validPath(selectedPath)) && typeof webSearch === 'boolean', 400, 'Invalid coding request.');
+        requireValid(env.AI || webSearch, 503, 'Cloud coding is unavailable. Try a starter page.');
         const day = Math.floor(now() / 86400);
         const slot = await db(`INSERT INTO ai_usage (day,user_id,requests)
           SELECT ?,?,1 WHERE (SELECT COALESCE(SUM(requests),0) FROM ai_usage WHERE day=?)<60
@@ -195,26 +196,38 @@ export async function onRequest({request, env, params, waitUntil}) {
         const content = object && await object.text();
         const selectedFile = typeof content === 'string' && content.length <= 2100
           ? {path: chosen.path, content} : null;
-        const guidance = await sharedGuidance(db, env.FILES, prompt);
+        const [guidance, search] = await Promise.all([
+          sharedGuidance(db, env.FILES, prompt),
+          webSearch ? searchWeb(prompt, env.BRAVE_SEARCH_API_KEY) : null
+        ]);
+        requireValid(!webSearch || search.sources.length, 502, 'Web search found no usable results. Try a shorter or more specific query.');
         try {
           const result = await generateProposal(env.AI, {
-            prompt, selectedFile, existingPaths: files.results.map(file => file.path),
+            prompt, selectedFile,
+            ...(search && {webResults: search.sources.map((source, index) => ({number: index + 1, ...source}))}),
+            existingPaths: files.results.map(file => file.path),
             history: history.results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 200)})),
             guidance: guidance.map(item => ({...item, body: item.body.slice(0, 300), reference: item.reference.slice(0, 240)}))
           });
-          return json({...result, selectedVersion: selectedFile ? chosen.version : null});
+          return json({...result, selectedVersion: selectedFile ? chosen.version : null,
+            sources: search?.sources ?? [], searchProvider: search?.provider});
         } catch (error) {
+          if (search) return json({answer: /\p{Script=Bengali}/u.test(prompt)
+            ? 'সার্চে এই সূত্রগুলো পাওয়া গেছে। এবার AI সেগুলোর সারাংশ দিতে পারেনি।'
+            : 'Search found these sources. The AI could not summarize them this time.',
+            files: [], sources: search.sources, searchProvider: search.provider});
           const status = error?.status === 429 ? 429 : 502;
           return json({error: status === 429 ? 'Cloud AI capacity is temporarily limited.' :
             'Cloud AI could not return a usable response. Try a smaller request.'}, status);
         }
       }
       if (resource === 'turns' && parts.length === 3 && method === 'POST') {
-        const {prompt, answer} = await body(request);
+        const {prompt, answer, sources = []} = await body(request);
         requireValid(text(prompt, 12_000) && prompt.trim() && text(answer, 30_000) && answer.trim(),
           400, 'A prompt and answer are required.');
-        await db(`INSERT INTO messages(project_id,role,body)
-          VALUES (?, 'user', ?), (?, 'assistant', ?)`, id, prompt, id, answer).run();
+        await db(`INSERT INTO messages(project_id,role,body,sources)
+          VALUES (?, 'user', ?, '[]'), (?, 'assistant', ?, ?)`,
+        id, prompt, id, answer, JSON.stringify(sanitizeSources(sources))).run();
         return json({}, 201);
       }
       if (resource === 'messages' && parts.length === 3 && method === 'POST') {

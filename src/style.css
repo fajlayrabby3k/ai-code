@@ -227,3 +227,12 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
   display: block; width: 100%; height: clamp(250px, 48vh, 540px);
   border: 1px solid var(--line); border-radius: 7px; background: white;
 }
+
+.search-toggle { display: flex; align-items: center; gap: .35rem; color: var(--muted); font-size: .8rem; cursor: pointer; }
+.search-toggle input { width: auto; margin: 0; accent-color: var(--primary); }
+.message-sources { margin-top: .7rem; border-top: 1px solid var(--line); padding-top: .65rem; }
+.message-sources h3 { font-size: .8rem; }
+.message-sources ol { margin: .4rem 0; padding-inline-start: 1.3rem; }
+.message-sources li { margin-bottom: .4rem; font-size: .84rem; }
+.message-sources a { color: var(--brand); text-underline-offset: .15em; overflow-wrap: anywhere; }
+.message-sources span { display: block; margin-top: .15rem; color: var(--muted); }

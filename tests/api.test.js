@@ -116,9 +116,13 @@ test('Pages Functions with local D1 and R2', {timeout: 90000}, async t => {
     await friend(base + '/turns', 404, 'POST', {prompt: 'Prompt', answer: 'Answer'});
     await admin(base + '/turns', 400, 'POST', {prompt: 'Unfinished'});
     assert.equal((await admin(base, 200)).messages.length, 1);
-    await admin(base + '/turns', 201, 'POST', {prompt: 'Prompt', answer: 'Answer'});
+    await admin(base + '/turns', 201, 'POST', {prompt: 'Prompt', answer: 'Answer', sources: [
+      {title: 'Documentation', url: 'https://example.com/docs', snippet: 'Example'},
+      {title: 'Invalid', url: 'javascript:alert(1)'}
+    ]});
     assert.deepEqual((await admin(base, 200)).messages.slice(-2), [
-      {role: 'user', body: 'Prompt'}, {role: 'assistant', body: 'Answer'}
+      {role: 'user', body: 'Prompt', sources: []},
+      {role: 'assistant', body: 'Answer', sources: [{title: 'Documentation', url: 'https://example.com/docs', snippet: 'Example'}]}
     ]);
     assert.deepEqual(await friend('projects', 200), []);
     await friend(base, 404);
