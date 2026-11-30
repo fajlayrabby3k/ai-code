@@ -85,7 +85,7 @@ export async function onRequest({request, env, params, waitUntil}) {
       requireValid(request.headers.get('Origin') === url.origin, 403, 'অনুরোধের উৎস অনুমোদিত নয়।');
     }
     if (section === 'auth' && parts.length === 2 && method === 'POST' &&
-        ['login', 'register', 'bootstrap'].includes(id)) {
+        ['login', 'register'].includes(id)) {
       const data = await body(request);
       const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
       requireValid(text(email, 254) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
@@ -104,30 +104,19 @@ export async function onRequest({request, env, params, waitUntil}) {
         const actual = await passwordHash(data.password, salt);
         requireValid(user && equals(actual, expected), 401, 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
       } else {
-        const admin = id === 'bootstrap';
-        if (admin) {
-          requireValid(typeof env.ADMIN_BOOTSTRAP_TOKEN === 'string' && env.ADMIN_BOOTSTRAP_TOKEN.length >= 32 &&
-            text(data.token, 256) && equals(await hash(data.token), await hash(env.ADMIN_BOOTSTRAP_TOKEN)),
-          403, 'অ্যাডমিন সেটআপ অনুমোদিত নয়।');
-        } else {
-          requireValid(typeof data.token === 'string' && /^[a-f0-9]{64}$/.test(data.token), 403, 'আমন্ত্রণ কোড সঠিক নয়।');
-        }
+        requireValid(typeof data.token === 'string' && /^[a-f0-9]{64}$/.test(data.token), 403, 'আমন্ত্রণ লিংক বা কোড সঠিক নয়।');
         const userId = crypto.randomUUID();
         const salt = token();
         const stored = salt + ':' + await passwordHash(data.password, salt);
-        if (admin) {
-          const result = await db(`INSERT OR IGNORE INTO users VALUES (?, ?, ?, 'admin')`, userId, email, stored).run();
-          requireValid(result.meta.changes === 1, 409, 'অ্যাডমিন সেটআপ ইতিমধ্যে সম্পন্ন হয়েছে অথবা ইমেইল ব্যবহৃত।');
-        } else {
-          const invite = await hash(data.token);
-          const [result] = await env.DB.batch([
-            db(`INSERT OR IGNORE INTO users SELECT ?, ?, ?, 'user' FROM invites
-              WHERE hash=? AND used_by IS NULL AND expires>?`, userId, email, stored, invite, now()),
-            db('UPDATE invites SET used_by=? WHERE hash=? AND EXISTS(SELECT 1 FROM users WHERE id=?)', userId, invite, userId)
-          ]);
-          requireValid(result.meta.changes === 1, 409, 'আমন্ত্রণের মেয়াদ শেষ, ব্যবহৃত হয়েছে অথবা ইমেইল ব্যবহৃত।');
-        }
-        user = {id: userId, email, role: admin ? 'admin' : 'user'};
+        const invite = await hash(data.token);
+        const [result] = await env.DB.batch([
+          db(`INSERT OR IGNORE INTO users SELECT ?, ?, ?, role FROM invites
+            WHERE hash=? AND used_by IS NULL AND expires>? AND (email IS NULL OR email=?)`,
+            userId, email, stored, invite, now(), email),
+          db('UPDATE invites SET used_by=? WHERE hash=? AND EXISTS(SELECT 1 FROM users WHERE id=?)', userId, invite, userId)
+        ]);
+        requireValid(result.meta.changes === 1, 409, 'আমন্ত্রণের মেয়াদ শেষ, ইমেইল মিলছে না, অথবা অ্যাকাউন্ট ইতিমধ্যে তৈরি হয়েছে।');
+        user = await db('SELECT id,email,role FROM users WHERE id=?', userId).first();
       }
       const raw = token();
       await env.DB.batch([

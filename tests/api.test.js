@@ -5,7 +5,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {randomBytes} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {test} from 'node:test';
 
 const subprocessEnv = {...process.env, CLOUDFLARE_SEND_METRICS: 'false'};
@@ -34,7 +34,7 @@ function run(args, options = {}) {
 
 test('Pages Functions with local D1 and R2', {timeout: 90000}, async t => {
   const persist = await mkdtemp(join(tmpdir(), 'ai-code-test-'));
-  const setupToken = randomBytes(24).toString('hex');
+  const setupToken = randomBytes(32).toString('hex');
   let runtime;
   t.after(async () => {
     if (runtime) {
@@ -45,10 +45,14 @@ test('Pages Functions with local D1 and R2', {timeout: 90000}, async t => {
   });
   const migration = run(['d1', 'migrations', 'apply', 'DB', '--local', '--persist-to', persist]);
   assert.equal(await migration.closed, 0, migration.output());
+  const digest = createHash('sha256').update(setupToken).digest('hex');
+  const enrollment = run(['d1', 'execute', 'DB', '--local', '--persist-to', persist, '--command',
+    `INSERT INTO invites(hash,expires,role,email) VALUES ('${digest}',unixepoch()+3600,'admin','owner@example.test')`]);
+  assert.equal(await enrollment.closed, 0, enrollment.output());
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
   runtime = run(['pages', 'dev', 'dist', '--ip', '127.0.0.1', '--port', String(port),
-    '--persist-to', persist, '--binding', 'ADMIN_BOOTSTRAP_TOKEN=' + setupToken]);
+    '--persist-to', persist]);
   for (let retry = 0; retry < 100; retry++) {
     if (runtime.child.exitCode !== null) assert.fail(runtime.output());
     const response = await fetch(origin + '/api/auth/me').catch(() => null);
@@ -74,15 +78,18 @@ test('Pages Functions with local D1 and R2', {timeout: 90000}, async t => {
   }
   const admin = client(), friend = client(), outsider = client();
   const password = 'local-test-password';
-  await t.test('bootstrap, invite, one-time registration and login', async () => {
+  await t.test('email-bound admin invite, one-time registration and login', async () => {
     await outsider('projects', 401);
-    await outsider('auth/bootstrap', 403, 'POST', {email: 'owner@example.test', password, token: 'wrong'});
+    await outsider('auth/register', 403, 'POST', {email: 'owner@example.test', password});
     const owner = {email: 'owner@example.test', password, token: setupToken};
-    assert.equal((await admin('auth/bootstrap', 200, 'POST', owner)).role, 'admin');
-    await outsider('auth/bootstrap', 409, 'POST', {...owner, email: 'second@example.test'});
+    await outsider('auth/register', 409, 'POST', {...owner, email: 'second@example.test'});
+    assert.equal((await admin('auth/register', 200, 'POST', owner)).role, 'admin');
+    await outsider('auth/register', 409, 'POST', owner);
+    await admin('auth/logout', 200, 'POST', {});
+    assert.equal((await admin('auth/login', 200, 'POST', owner)).role, 'admin');
     const {code} = await admin('admin/invites', 201, 'POST', {});
     const account = {email: 'friend@example.test', password, token: code};
-    await friend('auth/register', 200, 'POST', account);
+    assert.equal((await friend('auth/register', 200, 'POST', {...account, role: 'admin'})).role, 'user');
     await outsider('auth/register', 409, 'POST', {...account, email: 'second@example.test'});
     await friend('auth/logout', 200, 'POST', {});
     await friend('auth/me', 401);

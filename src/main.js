@@ -3,6 +3,12 @@ import './style.css';
 const root = document.querySelector('#app');
 const state = {user: null, projects: [], project: null, file: null, proposals: [], busy: false, page: 'studio'};
 const storage = new TextEncoder();
+const initialInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
+if (initialInvite && /^[a-f0-9]{64}$/.test(initialInvite)) {
+  state.mode = 'register';
+  state.enrollment = initialInvite;
+  history.replaceState(null, '', location.pathname + location.search);
+}
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -69,18 +75,24 @@ async function signedIn(user) {
   else render();
 }
 function auth() {
-  const modes = {login: 'লগইন', register: 'আমন্ত্রণ দিয়ে যোগ দিন', bootstrap: 'প্রথম অ্যাডমিন সেটআপ'};
+  const modes = {login: 'লগইন', register: 'রেজিস্ট্রেশন'};
   const mode = state.mode || 'login';
   return el('main', {class: 'auth'},
     el('section', {class: 'auth-intro'}, el('div', {class: 'illustration', 'aria-hidden': 'true'}, '{ }'),
       el('h1', {}, 'আপনার কোডের', el('br'), 'নিজস্ব কর্মক্ষেত্র।'),
       note('বাংলা কিংবা ইংরেজিতে নির্দেশ দিন। কোড দেখুন, যাচাই করুন, তারপর সেভ করুন।')),
     el('section', {class: 'auth-card'}, el('h2', {}, modes[mode]),
-      form(async data => signedIn(await api('auth/' + mode, 'POST', Object.fromEntries(data))),
+      form(async data => {
+        const payload = Object.fromEntries(data);
+        if (mode === 'register' && state.enrollment) payload.token = state.enrollment;
+        const user = await api('auth/' + mode, 'POST', payload);
+        state.enrollment = null;
+        await signedIn(user);
+      },
         field('ইমেইল', 'email', {type: 'email', required: true, autocomplete: 'username'}),
         field('পাসওয়ার্ড', 'password', {type: 'password', required: true, minLength: mode === 'login' ? 1 : 12,
           autocomplete: mode === 'login' ? 'current-password' : 'new-password'}),
-        mode !== 'login' && field(mode === 'register' ? 'আমন্ত্রণ কোড' : 'সেটআপ টোকেন', 'token', {required: true, type: 'password'}),
+        mode === 'register' && !state.enrollment && field('আমন্ত্রণ কোড', 'token', {required: true, type: 'password'}),
         submit(modes[mode])),
       el('div', {class: 'auth-switch'}, Object.entries(modes).filter(([key]) => key !== mode)
         .map(([key,label]) => button(label, () => { state.mode = key; render(); }, 'plain')))));
@@ -282,12 +294,15 @@ function admin() {
     el('h1', {}, 'AI শেখান'),
     note('নিয়ম, উদাহরণ ও রেফারেন্স পরের উত্তরের নির্দেশনা হিসেবে যোগ করুন। মডেলের ওজন বদলায় না।'),
     el('section', {class: 'admin-card'}, el('h2', {}, 'আমন্ত্রণ'),
-      button('একবার ব্যবহারযোগ্য কোড তৈরি করুন', async () => {
+      button('একবার ব্যবহারযোগ্য আমন্ত্রণ তৈরি করুন', async () => {
         state.invite = (await api('admin/invites', 'POST', {})).code;
         render();
       }),
       state.invite && el('p', {class: 'invite'}, el('code', {}, state.invite),
-        button('কপি', () => navigator.clipboard.writeText(state.invite)))),
+        button('আমন্ত্রণ লিংক কপি', async () => {
+          await navigator.clipboard.writeText(location.origin + '/#invite=' + state.invite);
+          flash('আমন্ত্রণ লিংক কপি হয়েছে।');
+        }))),
     el('section', {class: 'admin-card'}, el('h2', {}, current ? 'নির্দেশনা সম্পাদনা' : 'নির্দেশনা যোগ করুন'),
       form(async data => {
         const upload = data.get('upload');
