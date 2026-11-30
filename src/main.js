@@ -219,8 +219,12 @@ async function runPrompt(prompt, mode) {
     }).filter(Boolean);
     const skipped = !researchOnly && (result.skippedFiles || proposals.length < result.files.length)
       ? '\n\nSome edits could not be proposed because the files changed or their full code was unavailable. Open or name the files and try a smaller change.' : '';
-    const noFiles = proposals.length || researchOnly ? '' : '\n\nNo files were proposed for review.';
-    const answer = (result.answer || (proposals.length ? 'Review the proposed files.' : '')) + skipped + noFiles;
+    const missing = !proposals.length && !researchOnly;
+    const noFiles = /\p{Script=Bengali}/u.test(prompt)
+      ? 'পর্যালোচনার জন্য কোনো কোড ফাইল পাওয়া যায়নি।'
+      : 'No code files were produced for review.';
+    const answer = (result.answer || (missing ? noFiles : 'Review the proposed files.')) + skipped +
+      (missing && result.answer ? '\n\n' + noFiles : '');
     const sources = result.sources ?? [];
     await api(projectPath() + '/turns', 'POST', {prompt, answer, sources});
     project.messages.push({role: 'user', body: prompt}, {role: 'assistant', body: answer, sources});

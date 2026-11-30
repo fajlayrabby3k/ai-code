@@ -81,3 +81,56 @@ test('demo product sales page works with Bengali and English prompts without a m
   assert.equal(quickStart('Create a sales page for a demo product', ['index.html'], null).files[0].path, 'sales-page.html');
   assert.equal(quickStart(prompt + ' এবং পেমেন্ট যোগ করো', [], null), null);
 });
+
+test('retries one benign website request when the model reports completion without any files', async () => {
+  const models = [];
+  const result = await generateProposal({async run(model, request) {
+    models.push(model);
+    if (models.length === 1) return {response: {outcome: 'answer', answer: 'Created the site.', files: []}};
+    assert.match(request.messages[0].content, /previous answer returned no usable files/);
+    return {response: {outcome: 'files', answer: 'Created the page.', files: [{path: 'index.html', content: '<h1>Site</h1>'}]}};
+  }}, {...context, prompt: 'আমাকে একটি পোর্টফোলিও ওয়েবসাইট তৈরি করে দাও'});
+  assert.deepEqual(models, [MODEL, MODEL]);
+  assert.equal(result.files[0].path, 'index.html');
+});
+
+test('uses the fallback for provider errors without claiming completion if no files are returned', async () => {
+  const models = [];
+  const result = await generateProposal({async run(model) {
+    models.push(model);
+    if (models.length === 1) throw new Error('Model unavailable');
+    return {response: {outcome: 'answer', answer: 'Created the site.', files: []}};
+  }}, {...context, prompt: 'Build a website'});
+  assert.equal(models.length, 2);
+  assert.match(models[1], /llama-3\.1-8b-instruct-fp8/);
+  assert.equal(result.answer, '');
+});
+
+test('a refusal or rate limit is returned without invoking another model', async () => {
+  let calls = 0;
+  const request = {...context, prompt: 'Build a website'};
+  const result = await generateProposal({async run() {
+    calls++;
+    return {choices: [{finish_reason: 'content_filter'}]};
+  }}, request);
+  assert.equal(calls, 1);
+  assert.match(result.answer, /can't help/);
+  assert.deepEqual(result.files, []);
+  await assert.rejects(generateProposal({async run() {
+    calls++;
+    throw Object.assign(new Error('Capacity'), {status: 429});
+  }}, request), /Capacity/);
+  assert.equal(calls, 2);
+});
+
+
+test('a plain-text refusal is preserved without falling back', async () => {
+  let calls = 0;
+  const result = await generateProposal({async run() {
+    calls++;
+    return {response: 'I cannot help with that request.'};
+  }}, {...context, prompt: 'Build a website'});
+  assert.equal(calls, 1);
+  assert.equal(result.answer, 'I cannot help with that request.');
+  assert.deepEqual(result.files, []);
+});
