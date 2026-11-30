@@ -10,6 +10,25 @@ export function canPreview(path) {
   return /\.html?$/i.test(path);
 }
 
+export function projectPreviewEntries(paths) {
+  const pages = paths.filter(canPreview).sort((a, b) =>
+    Number(b.toLowerCase() === 'index.html') - Number(a.toLowerCase() === 'index.html') || a.localeCompare(b));
+  const styles = paths.filter(path => /\.css$/i.test(path));
+  return {pages, styles};
+}
+
+export const styleSample = `<!doctype html>
+<main>
+  <h1>Style preview</h1>
+  <p>Add an HTML file to see these styles applied to your own page.</p>
+  <section class="card">
+    <h2>Example card</h2>
+    <p>Sample text, form controls, and a button.</p>
+    <label>Example input <input placeholder="Example"></label>
+    <button type="button" class="button">Example button</button>
+  </section>
+</main>`;
+
 function localStylesheet(page, href) {
   if (!href || /^(?:\w+:|\/\/)|[?#\\]/.test(href)) return null;
   const origin = 'https://preview.invalid';
@@ -22,12 +41,13 @@ function localStylesheet(page, href) {
   }
 }
 
-export async function makePreview(page, readStylesheet) {
+export async function makePreview(page, readStylesheet, fallbackStyles = []) {
   const template = document.createElement('template');
   template.innerHTML = page.content;
   template.content.querySelectorAll(blockedElements).forEach(node => node.remove());
   const links = [...template.content.querySelectorAll('link')];
   const styles = new Map();
+  let linkedStyles = 0;
   await Promise.all(links.map(async link => {
     const path = link.relList.contains('stylesheet') && localStylesheet(page.path, link.getAttribute('href'));
     if (!path) return;
@@ -37,9 +57,16 @@ export async function makePreview(page, readStylesheet) {
     const style = document.createElement('style');
     style.textContent = css;
     if (link.media) style.media = link.media;
+    linkedStyles++;
     link.replaceWith(style);
   }));
   links.forEach(link => link.remove());
+  if (!linkedStyles) {
+    const contents = await Promise.all(fallbackStyles.slice(0, 12).map(readStylesheet));
+    const style = document.createElement('style');
+    style.textContent = contents.filter(content => typeof content === 'string').join('\n');
+    if (style.textContent) template.content.prepend(style);
+  }
 
   for (const node of template.content.querySelectorAll('*')) {
     for (const attribute of [...node.attributes]) {

@@ -210,7 +210,6 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
   .top-actions button, .theme-select { font-size: .82rem; padding: .38rem; }
 }
 
-.file-view { margin: .65rem 0; }
 .file-tabs {
   display: flex; gap: .25rem; width: fit-content; padding: .2rem;
   background: var(--soft); border: 1px solid var(--line); border-radius: 9px;
@@ -222,7 +221,6 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
 .file-tabs button[aria-pressed="true"] {
   background: var(--paper); border-color: var(--line); color: var(--brand);
 }
-.preview-panel { display: grid; gap: .5rem; margin-top: .65rem; }
 .preview-frame {
   display: block; width: 100%; height: clamp(250px, 48vh, 540px);
   border: 1px solid var(--line); border-radius: 7px; background: white;
@@ -252,4 +250,5 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
   gap: .5rem;
 }
 .project-tools button, .preview-entry { font-size: .83rem; }
-.project-preview { min-width: 0; }
+.project-tools-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.project-preview { display: grid; gap: .5rem; min-width: 0; }
