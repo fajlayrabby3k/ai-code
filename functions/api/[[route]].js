@@ -1,3 +1,4 @@
+import {reserveCodingRequest} from '../../lib/coding-quota.js';
 import {generateProposal, validPath} from '../../lib/generation.js';
 import {sanitizeSources, searchImages} from '../../lib/web-search.js';
 import {imageSearchQuery} from '../../lib/image-query.js';
@@ -187,14 +188,10 @@ export async function onRequest({request, env, params, waitUntil}) {
           typeof researchOnly === 'boolean' && (!researchOnly || webSearch && selectedPath === null),
         400, 'Invalid coding or search request.');
         requireValid(env.AI || webSearch, 503, 'Cloud coding is unavailable. Try a starter page.');
-        const day = Math.floor(now() / 86400);
-        const slot = await db(`INSERT INTO ai_usage (day,user_id,requests)
-          SELECT ?,?,1 WHERE (SELECT COALESCE(SUM(requests),0) FROM ai_usage WHERE day=?)<60
-          ON CONFLICT(day,user_id) DO UPDATE SET requests=requests+1 WHERE requests<12
-          RETURNING requests`, day, user.id, day).first();
-        requireValid(slot, 429, 'The daily coding limit was reached. Try again tomorrow or use a starter page.');
-        if (slot.requests === 1) {
-          waitUntil(db('DELETE FROM ai_usage WHERE day<?', day - 7).run().catch(() => {}));
+        const quota = await reserveCodingRequest(db, user, now());
+        requireValid(quota.allowed, 429, 'The Kodoghor daily limit was reached. Try again tomorrow or use a starter page.');
+        if (quota.cleanupBefore !== null) {
+          waitUntil(db('DELETE FROM ai_usage WHERE day<?', quota.cleanupBefore).run().catch(() => {}));
         }
         const images = researchOnly && imageSearchQuery(prompt);
         if (images) {
