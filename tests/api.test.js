@@ -111,6 +111,8 @@ test('Pages Functions with local D1 and R2', {timeout: 90000}, async t => {
     assert.equal(attachment.raw, content);
     assert.match(attachment.headers.get('Content-Disposition'), /^attachment/);
     assert.equal((await admin(base, 200)).messages.length, 1);
+    await friend(base + '/generate', 404, 'POST', {prompt: 'Hello', selectedPath: null});
+    await admin(base + '/generate', 400, 'POST', {prompt: 'Hello', selectedPath: '../other.py'});
     await friend(base + '/turns', 404, 'POST', {prompt: 'Prompt', answer: 'Answer'});
     await admin(base + '/turns', 400, 'POST', {prompt: 'Unfinished'});
     assert.equal((await admin(base, 200)).messages.length, 1);

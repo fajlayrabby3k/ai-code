@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {generate} from '../src/model.js';
+import {generateProposal, MODEL} from '../lib/generation.js';
 import {quickStart} from '../src/quick-start.js';
 
 test('screenshot prompt proposes a complete HTML file without inference', () => {
@@ -15,24 +15,28 @@ test('screenshot prompt proposes a complete HTML file without inference', () => 
   assert.equal(quickStart(prompt + ' with a Python backend', [], null), null);
 });
 
-const context = {prompt: 'Create a tiny Python script', guidance: [], history: [], paths: [], file: null};
-function mockModel(parts, reason) {
-  return {chat: {completions: {async *create(request) {
-    assert.equal(request.stream, true);
-    for (const content of parts) yield {choices: [{delta: {content}, finish_reason: null}]};
-    yield {choices: [{delta: {}, finish_reason: reason}]};
-  }}}};
-}
-test('streams progress and emits a complete, parsed file proposal', async () => {
-  const lengths = [];
-  const result = await generate(mockModel(['{"files":[{"path":"hello.py",', '"content":"print(1)"}],"answer":"Done"}'], 'stop'),
-    context, length => lengths.push(length));
-  assert.deepEqual(result.files, [{path: 'hello.py', content: 'print(1)'}]);
-  assert.ok(lengths[0] < lengths[1]);
+const context = {prompt: 'একটি ছোট পাইথন প্রোগ্রাম লেখো', existingPaths: ['existing.py'], selectedFile: null};
+
+test('Cloud AI proposes complete files and protects unselected project files', async () => {
+  const ai = {async run(model, request) {
+    assert.equal(model, MODEL);
+    assert.equal(request.response_format.type, 'json_object');
+    assert.match(request.messages[1].content, /পাইথন/);
+    return {response: JSON.stringify({answer: 'কোড তৈরি করেছি।', files: [
+      {path: 'hello.py', content: 'print(1)'}, {path: 'existing.py', content: 'print(2)'}
+    ]})};
+  }};
+  assert.deepEqual(await generateProposal(ai, context), {
+    answer: 'কোড তৈরি করেছি।', files: [{path: 'hello.py', content: 'print(1)'}]
+  });
 });
-test('aborted and truncated generations never emit a partial file', async () => {
-  assert.equal(await generate(mockModel(['{"files":'], 'abort'), context, () => {}), null);
-  await assert.rejects(generate(mockModel(['{"files":'], 'length'), context, () => {}), /incomplete/);
+
+test('Cloud AI rejects malformed, truncated, and unsafe file proposals', async () => {
+  await assert.rejects(generateProposal({run: async () => ({response: '{"files":'})}, context));
+  await assert.rejects(generateProposal({run: async () => ({choices: [{finish_reason: 'length'}]})}, context), /Incomplete/);
+  await assert.rejects(generateProposal({run: async () => ({response: {
+    files: [{path: '../outside.py', content: 'print(1)'}], answer: 'Done'
+  }})}, context), /Invalid proposed file/);
 });
 
 test('Bengali landing page request and its English suggestion return complete localized HTML', () => {

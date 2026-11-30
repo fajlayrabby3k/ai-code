@@ -1,3 +1,5 @@
+import {generateProposal, validPath} from '../../lib/generation.js';
+
 const encoder = new TextEncoder();
 const MAX_FILE = 96 * 1024;
 const WEEK = 7 * 86400;
@@ -58,16 +60,28 @@ function sessionCookie(value, age, url) {
   const secure = url.protocol === 'https:' ? '; Secure' : '';
   return `session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure}`;
 }
-function validPath(path) {
-  return text(path, 240) && path.split('/').every(part =>
-    /^[a-zA-Z0-9_. -]+$/.test(part) && part.trim() === part && part !== '.' && part !== '..');
-}
 function download(object, path) {
   return new Response(object.body, {headers: {
     'Content-Type': 'application/octet-stream',
     'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.split('/').at(-1))}`,
     'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store'
   }});
+}
+
+async function sharedGuidance(db, bucket, prompt) {
+  const words = value => new Set(value.toLowerCase().match(/[\p{L}\p{M}\p{N}_+#.-]+/gu) ?? []);
+  const query = words(prompt);
+  const {results} = await db('SELECT kind,title,body,object_key FROM guidance WHERE shared=1 ORDER BY id LIMIT 200').all();
+  const ranked = results.map(row => ({...row, score: [...words(row.title + ' ' + row.body)]
+    .filter(word => query.has(word)).length}));
+  const selected = [
+    ...ranked.filter(row => row.kind === 'rule').sort((a,b) => b.score-a.score).slice(0, 3),
+    ...ranked.filter(row => row.kind !== 'rule' && row.score > 0).sort((a,b) => b.score-a.score).slice(0, 3)
+  ];
+  return Promise.all(selected.map(async ({kind,title,body: value,object_key}) => {
+    const reference = object_key && await bucket.get(object_key);
+    return {kind,title,body: value.slice(0, 800), reference: reference ? (await reference.text()).slice(0, 900) : ''};
+  }));
 }
 
 export async function onRequest({request, env, params, waitUntil}) {
@@ -158,6 +172,43 @@ export async function onRequest({request, env, params, waitUntil}) {
         ]);
         return json({...project, files: files.results, messages: messages.results});
       }
+      if (resource === 'generate' && parts.length === 3 && method === 'POST') {
+        const {prompt, selectedPath} = await body(request);
+        requireValid(typeof prompt === 'string' && prompt.trim() && prompt.length <= 1100 &&
+          (selectedPath === null || validPath(selectedPath)), 400, 'Invalid coding request.');
+        requireValid(env.AI, 503, 'Cloud coding is unavailable. Try a starter page.');
+        const day = Math.floor(now() / 86400);
+        const slot = await db(`INSERT INTO ai_usage (day,user_id,requests)
+          SELECT ?,?,1 WHERE (SELECT COALESCE(SUM(requests),0) FROM ai_usage WHERE day=?)<60
+          ON CONFLICT(day,user_id) DO UPDATE SET requests=requests+1 WHERE requests<12
+          RETURNING requests`, day, user.id, day).first();
+        requireValid(slot, 429, 'The daily coding limit was reached. Try again tomorrow or use a starter page.');
+        if (slot.requests === 1) {
+          waitUntil(db('DELETE FROM ai_usage WHERE day<?', day - 7).run().catch(() => {}));
+        }
+        const [history, files] = await env.DB.batch([
+          db('SELECT role,body FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 2', id),
+          db('SELECT path,object_key,version FROM files WHERE project_id=? ORDER BY path', id)
+        ]);
+        const chosen = files.results.find(file => file.path === selectedPath);
+        const object = chosen && await env.FILES.get(chosen.object_key);
+        const content = object && await object.text();
+        const selectedFile = typeof content === 'string' && content.length <= 2100
+          ? {path: chosen.path, content} : null;
+        const guidance = await sharedGuidance(db, env.FILES, prompt);
+        try {
+          const result = await generateProposal(env.AI, {
+            prompt, selectedFile, existingPaths: files.results.map(file => file.path),
+            history: history.results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 200)})),
+            guidance: guidance.map(item => ({...item, body: item.body.slice(0, 300), reference: item.reference.slice(0, 240)}))
+          });
+          return json({...result, selectedVersion: selectedFile ? chosen.version : null});
+        } catch (error) {
+          const status = error?.status === 429 ? 429 : 502;
+          return json({error: status === 429 ? 'Cloud AI capacity is temporarily limited.' :
+            'Cloud AI could not return a usable response. Try a smaller request.'}, status);
+        }
+      }
       if (resource === 'turns' && parts.length === 3 && method === 'POST') {
         const {prompt, answer} = await body(request);
         requireValid(text(prompt, 12_000) && prompt.trim() && text(answer, 30_000) && answer.trim(),
@@ -212,20 +263,7 @@ export async function onRequest({request, env, params, waitUntil}) {
     if (section === 'context' && parts.length === 1 && method === 'POST') {
       const {prompt} = await body(request);
       requireValid(text(prompt, 12_000), 400, 'The prompt is too long.');
-      const words = value => new Set(value.toLowerCase().match(/[\p{L}\p{M}\p{N}_+#.-]+/gu) ?? []);
-      const query = words(prompt);
-      const {results} = await db('SELECT kind,title,body,object_key FROM guidance WHERE shared=1 ORDER BY id LIMIT 200').all();
-      const ranked = results.map(row => ({...row, score: [...words(row.title + ' ' + row.body)]
-        .filter(word => query.has(word)).length}));
-      const selected = [
-        ...ranked.filter(row => row.kind === 'rule').sort((a,b) => b.score-a.score).slice(0, 3),
-        ...ranked.filter(row => row.kind !== 'rule' && row.score > 0).sort((a,b) => b.score-a.score).slice(0, 3)
-      ];
-      const context = await Promise.all(selected.map(async ({kind,title,body: value,object_key}) => {
-        const reference = object_key && await env.FILES.get(object_key);
-        return {kind,title,body: value.slice(0, 800), reference: reference ? (await reference.text()).slice(0, 900) : ''};
-      }));
-      return json(context);
+      return json(await sharedGuidance(db, env.FILES, prompt));
     }
 
     if (section === 'admin') {

@@ -79,9 +79,9 @@ function flash(message, error = false) {
 async function perform(action) {
   try { await action(); } catch (error) { flash(error.message, true); }
 }
-async function api(path, method = 'GET', data) {
+async function api(path, method = 'GET', data, signal) {
   const response = await fetch('/api/' + path, {
-    method, headers: data === undefined ? undefined : {'Content-Type': 'application/json'},
+    method, signal, headers: data === undefined ? undefined : {'Content-Type': 'application/json'},
     body: data === undefined ? undefined : JSON.stringify(data)
   });
   const value = await response.json();
@@ -171,13 +171,9 @@ function sidebar() {
       }))));
 }
 function modelStatus() {
-  const progress = el('progress', {max: 1, value: state.progress?.progress ?? 0});
-  const label = el('span', {id: 'model-label'}, state.progress?.text ||
-    (navigator.gpu && !state.gpuUnavailable ? 'Ready to start' : 'WebGPU unavailable · starter pages available'));
-  return el('div', {class: 'model-status'}, el('span', {class: 'dot'}), el('div', {},
-    el('strong', {}, 'Browser model'), label,
-    el('div', {id: 'model-progress', hidden: !state.busy || state.progress?.progress == null}, progress)),
-    state.interrupt && button('Stop', state.interrupt, '', state.stopping));
+  return el('div', {class: 'model-status'}, el('span', {class: 'dot'}), el('div', {role: 'status'},
+    el('strong', {}, 'Cloud model'), el('span', {id: 'model-label'}, state.cloudStatus || 'Ready')),
+    state.interrupt && button('Stop waiting', state.interrupt, '', state.stopping));
 }
 async function runPrompt(prompt) {
   if (state.busy) return;
@@ -188,59 +184,24 @@ async function runPrompt(prompt) {
   render();
   try {
     const project = state.project;
-    const history = [...project.messages];
     const selectedFile = state.file;
     const paths = project.files.map(file => file.path);
-    const starter = quickStart(prompt, paths, selectedFile);
-    if (!starter) {
-      state.progress = {text: 'Preparing model…'};
-      render();
-    }
-    let result = starter;
+    let result = quickStart(prompt, paths, selectedFile);
     if (!result) {
-      const {loadModel, generate} = await import('./model.js');
-      const [modelResult, guidanceResult] = await Promise.allSettled([
-        loadModel(report => {
-          const percent = Math.round(report.progress * 100);
-          state.progress = {progress: report.progress, text: percent < 100
-            ? 'Loading model · ' + percent + '%'
-            : 'Starting model…'};
-          const meter = document.querySelector('#model-progress');
-          meter.hidden = percent >= 100;
-          meter.firstChild.value = report.progress;
-          document.querySelector('#model-label').textContent = state.progress.text;
-        }),
-        api('context', 'POST', {prompt})
-      ]);
-      if (modelResult.status === 'rejected') throw modelResult.reason;
-      if (guidanceResult.status === 'rejected') throw guidanceResult.reason;
-      const engine = modelResult.value;
-      const guidance = guidanceResult.value;
-      state.progress = {text: 'Generating code…'};
+      const controller = new AbortController();
+      state.cloudStatus = 'Generating code…';
       state.interrupt = () => {
         state.stopping = true;
-        engine.interruptGenerate();
-        render();
+        controller.abort();
       };
       render();
-      let lastUpdate = 0;
-      const started = Date.now();
-      result = await generate(engine, {prompt, guidance, history, paths, file: selectedFile}, length => {
-        const time = Date.now();
-        if (time - lastUpdate < 500 || state.stopping) return;
-        lastUpdate = time;
-        state.progress = {text: `Generating code · ${Math.round((time - started) / 1000)} seconds · ${length} characters`};
-        document.querySelector('#model-label').textContent = state.progress.text;
-      });
-      state.progress = {text: 'Ready'};
-      if (state.stopping || !result) {
-        state.draft = prompt;
-        return;
-      }
+      result = await api(projectPath() + '/generate', 'POST', {prompt, selectedPath: selectedFile?.path ?? null},
+        controller.signal);
+      state.interrupt = null;
     }
     const proposals = result.files.map(file => {
       const existing = project.files.find(item => item.path === file.path);
-      if (existing && (selectedFile?.path !== file.path || selectedFile.content.length > 2100)) return null;
+      if (existing && (selectedFile?.path !== file.path || result.selectedVersion !== selectedFile.version)) return null;
       return {...file, baseVersion: existing ? selectedFile.version : null, before: existing ? selectedFile.content : null};
     }).filter(Boolean);
     const skipped = proposals.length < result.files.length
@@ -253,13 +214,12 @@ async function runPrompt(prompt) {
     state.proposals = proposals;
   } catch (error) {
     state.draft = prompt;
-    if (error.name === 'WebGPUUnavailable') state.gpuUnavailable = true;
-    if (state.progress?.text !== 'Ready') state.progress = null;
-    throw error;
+    if (error.name !== 'AbortError') throw error;
   } finally {
     state.busy = false;
     state.stopping = false;
     state.interrupt = null;
+    state.cloudStatus = null;
     render();
   }
 }

@@ -10,3 +10,6 @@ database_id = "e83a0feb-6c03-4515-ae3b-0a248dd20b17"
 [[r2_buckets]]
 binding = "FILES"
 bucket_name = "ai-code-studio-private"
+
+[ai]
+binding = "AI"

@@ -9,9 +9,6 @@
     "test": "npm run build && node --test tests/*.test.js",
     "deploy": "npm run build && wrangler pages deploy dist"
   },
-  "dependencies": {
-    "@mlc-ai/web-llm": "0.2.89"
-  },
   "devDependencies": {
     "vite": "8.4.0",
     "wrangler": "4.169.1"
