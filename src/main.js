@@ -1,5 +1,6 @@
 import './style.css';
 import {quickStart} from './quick-start.js';
+import {canPreview, makePreview} from './preview.js';
 
 const root = document.querySelector('#app');
 const state = {user: null, projects: [], project: null, file: null, proposals: [], busy: false, page: 'studio'};
@@ -16,6 +17,7 @@ function el(tag, props = {}, ...children) {
   for (const [key, value] of Object.entries(props)) {
     if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
     else if (key === 'class') node.className = value;
+    else if (key === 'sandbox') node.setAttribute(key, value);
     else if (key in node) node[key] = value;
     else node.setAttribute(key, value);
   }
@@ -228,6 +230,51 @@ async function runPrompt(prompt) {
 function snippet(content) {
   return el('pre', {}, el('code', {}, content));
 }
+function fileViews(file, code, proposed = false) {
+  if (!canPreview(file.path)) {
+    return el('div', {class: 'file-view'}, code, note('প্রিভিউ HTML ফাইলের জন্য উপলভ্য।'));
+  }
+  const projectId = state.project.id;
+  const savedPaths = new Set(state.project.files.map(item => item.path));
+  const draftStyles = new Map(proposed ? state.proposals.map(item => [item.path, item.content]) : []);
+  const codePanel = el('div', {class: 'code-panel'}, code);
+  const previewPanel = el('div', {class: 'preview-panel', hidden: true});
+  const group = el('div', {class: 'file-tabs', role: 'group', 'aria-label': file.path + ' দেখুন'});
+  let requested = false;
+  const codeButton = button('কোড', () => select(false));
+  const previewButton = button('প্রিভিউ', () => select(true));
+  group.append(codeButton, previewButton);
+  function select(showPreview) {
+    codeButton.setAttribute('aria-pressed', String(!showPreview));
+    previewButton.setAttribute('aria-pressed', String(showPreview));
+    codePanel.hidden = showPreview;
+    previewPanel.hidden = !showPreview;
+    if (showPreview && !requested) void loadPreview();
+  }
+  async function loadPreview() {
+    requested = true;
+    const status = note('প্রিভিউ তৈরি হচ্ছে…');
+    status.setAttribute('role', 'status');
+    previewPanel.replaceChildren(status);
+    try {
+      const source = await makePreview(file, async path => {
+        if (draftStyles.has(path)) return draftStyles.get(path);
+        if (!savedPaths.has(path)) return null;
+        const css = await api('projects/' + projectId + '/files?path=' + encodeURIComponent(path));
+        return css.content;
+      });
+      previewPanel.replaceChildren(el('iframe', {
+        class: 'preview-frame', title: file.path + ' প্রিভিউ', referrerPolicy: 'no-referrer',
+        srcdoc: source, sandbox: ''
+      }), note('HTML ও CSS প্রিভিউ। JavaScript ও বাইরের রিসোর্স বন্ধ।'));
+    } catch {
+      requested = false;
+      status.textContent = 'প্রিভিউ খোলা যায়নি। আবার প্রিভিউ চাপুন।';
+    }
+  }
+  select(false);
+  return el('div', {class: 'file-view'}, group, codePanel, previewPanel);
+}
 async function saveProposal(proposal) {
   const project = state.project;
   const result = await api(projectPath() + '/files', 'PUT', {
@@ -267,14 +314,16 @@ function inspector() {
     state.proposals.map(proposal => el('article', {class: 'file-card'},
       el('div', {class: 'file-heading'}, el('strong', {}, proposal.path),
         el('span', {}, proposal.before === null ? 'নতুন ফাইল' : 'প্রস্তাবিত পরিবর্তন')),
-      proposal.before !== null && el('details', {}, el('summary', {}, 'বর্তমান কোড'), snippet(proposal.before)),
-      el('details', {open: true}, el('summary', {}, 'প্রস্তাবিত কোড'), snippet(proposal.content)),
+      fileViews(proposal, [
+        proposal.before !== null && el('details', {}, el('summary', {}, 'বর্তমান কোড'), snippet(proposal.before)),
+        snippet(proposal.content)
+      ], true),
       el('div', {class: 'actions'},
         button('অনুমোদন ও সেভ', eventlessSave(proposal), 'primary', state.busy),
         button('বাদ দিন', () => { state.proposals = state.proposals.filter(file => file !== proposal); render(); }, '', state.busy)))),
     state.file && el('article', {class: 'file-card'}, el('div', {class: 'file-heading'},
       el('strong', {}, state.file.path), el('span', {}, 'সেভ করা ফাইল')),
-    snippet(state.file.content), el('div', {class: 'actions'},
+    fileViews(state.file, snippet(state.file.content)), el('div', {class: 'actions'},
       button('কপি', async () => { await navigator.clipboard.writeText(state.file.content); flash('কোড কপি হয়েছে।'); }),
       download(filePath(state.file.path)))));
 }
