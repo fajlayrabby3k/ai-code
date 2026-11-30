@@ -1,6 +1,7 @@
 import {generateProposal, validPath} from '../../lib/generation.js';
-import {sanitizeSources, searchImages, searchWeb} from '../../lib/web-search.js';
+import {sanitizeSources, searchImages} from '../../lib/web-search.js';
 import {imageSearchQuery} from '../../lib/image-query.js';
+import {researchOnline} from '../../lib/online-research.js';
 
 const encoder = new TextEncoder();
 const MAX_FILE = 96 * 1024;
@@ -215,7 +216,7 @@ export async function onRequest({request, env, params, waitUntil}) {
           ? {path: chosen.path, content} : null;
         const [guidance, search] = await Promise.all([
           researchOnly ? [] : sharedGuidance(db, env.FILES, prompt),
-          webSearch ? searchWeb(prompt, env.BRAVE_SEARCH_API_KEY) : null
+          webSearch ? researchOnline(prompt, env.BRAVE_SEARCH_API_KEY, fetch, globalThis.caches?.default, url.origin) : null
         ]);
         requireValid(!webSearch || search.sources.length, 502, 'Web search found no usable results. Try a shorter or more specific query.');
         try {
@@ -227,12 +228,12 @@ export async function onRequest({request, env, params, waitUntil}) {
             guidance: guidance.map(item => ({...item, body: item.body.slice(0, 300), reference: item.reference.slice(0, 240)}))
           });
           return json({...result, files: researchOnly ? [] : result.files, selectedVersion: selectedFile ? chosen.version : null,
-            sources: search?.sources ?? [], searchProvider: search?.provider});
+            sources: sanitizeSources(search?.sources), searchProvider: search?.provider});
         } catch (error) {
           if (search) return json({answer: /\p{Script=Bengali}/u.test(prompt)
             ? 'সার্চে এই সূত্রগুলো পাওয়া গেছে। এবার AI সেগুলোর সারাংশ দিতে পারেনি।'
             : 'Search found these sources. The AI could not summarize them this time.',
-            files: [], sources: search.sources, searchProvider: search.provider});
+            files: [], sources: sanitizeSources(search.sources), searchProvider: search.provider});
           const status = error?.status === 429 ? 429 : 502;
           return json({error: status === 429 ? 'Cloud AI capacity is temporarily limited.' :
             'Cloud AI could not return a usable response. Try a smaller request.'}, status);

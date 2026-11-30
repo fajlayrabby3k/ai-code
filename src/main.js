@@ -1,5 +1,6 @@
 import './style.css';
 import {imageSearchQuery} from '../lib/image-query.js';
+import {requestsOnlineResearch} from '../lib/online-research.js';
 import {directFileName, fetchSourceFile, saveDownload, searchReport} from './source-download.js';
 import {quickStart} from './quick-start.js';
 import {canPreview, makePreview} from './preview.js';
@@ -179,7 +180,7 @@ function modelStatus() {
 }
 async function runPrompt(prompt, mode) {
   const researchOnly = mode === 'search' || Boolean(imageSearchQuery(prompt));
-  const webSearch = researchOnly || mode === 'code-web';
+  const webSearch = researchOnly || mode === 'code-web' || requestsOnlineResearch(prompt);
   if (state.busy) return;
   prompt = prompt.trim();
   if (!prompt || prompt.length > 1100) throw new Error('Enter a prompt between 1 and 1,100 characters.');
