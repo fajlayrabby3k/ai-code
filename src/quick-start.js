@@ -7,7 +7,9 @@ export function quickStart(prompt, paths, selectedFile) {
   if (existing.has(name)) name = 'hello-world.html';
   for (let index = 2; existing.has(name); index++) name = `hello-world-${index}.html`;
   return {
-    answer: `স্টার্টার টেমপ্লেট থেকে ${name} প্রস্তাব করেছি। কোড দেখে অনুমোদন দিন।`,
+    answer: /[\p{Script=Bengali}]|\b(?:amake|kore dao)\b/iu.test(prompt)
+      ? `স্টার্টার টেমপ্লেট থেকে ${name} প্রস্তাব করেছি। কোড দেখে অনুমোদন দিন।`
+      : `Proposed ${name} from a starter template. Review the code before saving.`,
     files: [{path: name, content: `<!doctype html>
 <html lang="en">
 <head>

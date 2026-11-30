@@ -3,6 +3,31 @@ import {quickStart} from './quick-start.js';
 import {canPreview, makePreview} from './preview.js';
 
 const root = document.querySelector('#app');
+const themeKey = 'kodoghor-theme';
+const themeColors = {light: '#f7f8f4', dark: '#141a16'};
+let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+try {
+  const saved = localStorage.getItem(themeKey);
+  if (saved === 'light' || saved === 'dark') theme = saved;
+} catch {}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = themeColors[theme];
+}
+applyTheme();
+
+function themeControl() {
+  return el('select', {
+    class: 'theme-select', 'aria-label': 'Color theme',
+    onchange: event => {
+      theme = event.currentTarget.value;
+      applyTheme();
+      try { localStorage.setItem(themeKey, theme); } catch {}
+    }
+  }, el('option', {value: 'light', selected: theme === 'light'}, 'Light'),
+  el('option', {value: 'dark', selected: theme === 'dark'}, 'Dark'));
+}
 const state = {user: null, projects: [], project: null, file: null, proposals: [], busy: false, page: 'studio'};
 const storage = new TextEncoder();
 const initialInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
@@ -60,15 +85,15 @@ async function api(path, method = 'GET', data) {
     body: data === undefined ? undefined : JSON.stringify(data)
   });
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || 'অনুরোধ ব্যর্থ হয়েছে।');
+  if (!response.ok) throw new Error(value.error || 'The request failed.');
   return value;
 }
 const projectPath = () => 'projects/' + state.project.id;
 const filePath = path => projectPath() + '/files?path=' + encodeURIComponent(path);
-const download = (path, label = 'ডাউনলোড') => el('a', {class: 'button', href: '/api/' + path + '&download=1'}, label);
+const download = (path, label = 'Download') => el('a', {class: 'button', href: '/api/' + path + '&download=1'}, label);
 function brand() {
   return el('div', {class: 'brand'}, el('span', {class: 'mark', 'aria-hidden': 'true'}, '⌘'),
-    el('div', {}, el('strong', {}, 'কোডঘর'), el('small', {}, 'AI কোড স্টুডিও')));
+    el('div', {}, el('strong', {}, 'Kodoghor'), el('small', {}, 'AI Coding Studio')));
 }
 async function signedIn(user) {
   state.user = user;
@@ -78,12 +103,12 @@ async function signedIn(user) {
   else render();
 }
 function auth() {
-  const modes = {login: 'লগইন', register: 'রেজিস্ট্রেশন'};
+  const modes = {login: 'Log in', register: 'Register'};
   const mode = state.mode || 'login';
   return el('main', {class: 'auth'},
     el('section', {class: 'auth-intro'}, el('div', {class: 'illustration', 'aria-hidden': 'true'}, '{ }'),
-      el('h1', {}, 'আপনার কোডের', el('br'), 'নিজস্ব কর্মক্ষেত্র।'),
-      note('বাংলা কিংবা ইংরেজিতে নির্দেশ দিন। কোড দেখুন, যাচাই করুন, তারপর সেভ করুন।')),
+      el('h1', {}, 'Your own', el('br'), 'coding workspace.'),
+      note('Write prompts in Bengali or English. Review code before saving it.')),
     el('section', {class: 'auth-card'}, el('h2', {}, modes[mode]),
       form(async data => {
         const payload = Object.fromEntries(data);
@@ -92,10 +117,10 @@ function auth() {
         state.enrollment = null;
         await signedIn(user);
       },
-        field('ইমেইল', 'email', {type: 'email', required: true, autocomplete: 'username'}),
-        field('পাসওয়ার্ড', 'password', {type: 'password', required: true, minLength: mode === 'login' ? 1 : 12,
+        field('Email', 'email', {type: 'email', required: true, autocomplete: 'username'}),
+        field('Password', 'password', {type: 'password', required: true, minLength: mode === 'login' ? 1 : 12,
           autocomplete: mode === 'login' ? 'current-password' : 'new-password'}),
-        mode === 'register' && !state.enrollment && field('আমন্ত্রণ কোড', 'token', {required: true, type: 'password'}),
+        mode === 'register' && !state.enrollment && field('Invitation code', 'token', {required: true, type: 'password'}),
         submit(modes[mode])),
       el('div', {class: 'auth-switch'}, Object.entries(modes).filter(([key]) => key !== mode)
         .map(([key,label]) => button(label, () => { state.mode = key; render(); }, 'plain')))));
@@ -111,22 +136,22 @@ async function openProject(id) {
 }
 function sidebar() {
   return el('aside', {class: 'sidebar'},
-    el('div', {class: 'side-title'}, el('h2', {}, 'প্রজেক্ট'), el('span', {}, state.projects.length)),
+    el('div', {class: 'side-title'}, el('h2', {}, 'Projects'), el('span', {}, state.projects.length)),
     form(async data => {
       const project = await api('projects', 'POST', {name: data.get('name')});
       state.projects.unshift(project);
       state.page = 'studio';
       await openProject(project.id);
-    }, el('div', {class: 'inline'}, el('input', {name: 'name', placeholder: 'নতুন প্রজেক্টের নাম', required: true,
-      maxLength: 50, disabled: state.busy, 'aria-label': 'নতুন প্রজেক্টের নাম'}),
-    el('button', {type: 'submit', title: 'প্রজেক্ট তৈরি করুন', 'aria-label': 'প্রজেক্ট তৈরি করুন', disabled: state.busy}, '+'))),
-    el('nav', {'aria-label': 'প্রজেক্ট'}, state.projects.map(project => button('▱  ' + project.name, async () => {
+    }, el('div', {class: 'inline'}, el('input', {name: 'name', placeholder: 'New project name', required: true,
+      maxLength: 50, disabled: state.busy, 'aria-label': 'New project name'}),
+    el('button', {type: 'submit', title: 'Create project', 'aria-label': 'Create project', disabled: state.busy}, '+'))),
+    el('nav', {'aria-label': 'Projects'}, state.projects.map(project => button('▱  ' + project.name, async () => {
       state.page = 'studio';
       await openProject(project.id);
     }, project.id === state.project?.id ? 'nav active' : 'nav', state.busy))),
     state.project && state.page === 'studio' && el('div', {class: 'files'},
-      el('div', {class: 'side-title'}, el('h2', {}, 'ফাইল'), el('span', {}, state.project.files.length)),
-      state.project.files.length === 0 && note('সেভ করা ফাইল এখানে দেখা যাবে।'),
+      el('div', {class: 'side-title'}, el('h2', {}, 'Files'), el('span', {}, state.project.files.length)),
+      state.project.files.length === 0 && note('Saved files will appear here.'),
       state.project.files.map(file => button('◇  ' + file.path, async () => {
         state.file = await api(filePath(file.path));
         render();
@@ -135,16 +160,16 @@ function sidebar() {
 function modelStatus() {
   const progress = el('progress', {max: 1, value: state.progress?.progress ?? 0});
   const label = el('span', {id: 'model-label'}, state.progress?.text ||
-    (navigator.gpu ? 'চালুর জন্য প্রস্তুত' : 'এই ব্রাউজারে WebGPU নেই'));
+    (navigator.gpu ? 'Ready to start' : 'WebGPU is unavailable in this browser'));
   return el('div', {class: 'model-status'}, el('span', {class: 'dot'}), el('div', {},
-    el('strong', {}, 'ব্রাউজার মডেল'), label,
+    el('strong', {}, 'Browser model'), label,
     el('div', {id: 'model-progress', hidden: !state.busy || state.progress?.progress == null}, progress)),
-    state.interrupt && button('থামান', state.interrupt, '', state.stopping));
+    state.interrupt && button('Stop', state.interrupt, '', state.stopping));
 }
 async function runPrompt(prompt) {
   if (state.busy) return;
   prompt = prompt.trim();
-  if (!prompt || prompt.length > 1100) throw new Error('১ থেকে ১১০০ অক্ষরের নির্দেশ দিন।');
+  if (!prompt || prompt.length > 1100) throw new Error('Enter a prompt between 1 and 1,100 characters.');
   state.draft = prompt;
   state.busy = true;
   render();
@@ -155,7 +180,7 @@ async function runPrompt(prompt) {
     const paths = project.files.map(file => file.path);
     const starter = quickStart(prompt, paths, selectedFile);
     if (!starter) {
-      state.progress = {text: 'মডেল প্রস্তুত হচ্ছে…'};
+      state.progress = {text: 'Preparing model…'};
       render();
     }
     await api(projectPath() + '/messages', 'POST', {role: 'user', body: prompt});
@@ -169,8 +194,8 @@ async function runPrompt(prompt) {
         loadModel(report => {
           const percent = Math.round(report.progress * 100);
           state.progress = {progress: report.progress, text: percent < 100
-            ? 'মডেল লোড হচ্ছে · ' + percent + '%'
-            : 'মডেল চালু হচ্ছে…'};
+            ? 'Loading model · ' + percent + '%'
+            : 'Starting model…'};
           const meter = document.querySelector('#model-progress');
           meter.hidden = percent >= 100;
           meter.firstChild.value = report.progress;
@@ -182,7 +207,7 @@ async function runPrompt(prompt) {
       if (guidanceResult.status === 'rejected') throw guidanceResult.reason;
       const engine = modelResult.value;
       const guidance = guidanceResult.value;
-      state.progress = {text: 'কোড তৈরি হচ্ছে…'};
+      state.progress = {text: 'Generating code…'};
       state.interrupt = () => {
         state.stopping = true;
         engine.interruptGenerate();
@@ -195,10 +220,10 @@ async function runPrompt(prompt) {
         const time = Date.now();
         if (time - lastUpdate < 500 || state.stopping) return;
         lastUpdate = time;
-        state.progress = {text: `কোড তৈরি হচ্ছে · ${Math.round((time - started) / 1000)} সেকেন্ড · ${length} অক্ষর`};
+        state.progress = {text: `Generating code · ${Math.round((time - started) / 1000)} seconds · ${length} characters`};
         document.querySelector('#model-label').textContent = state.progress.text;
       });
-      state.progress = {text: 'চালু আছে'};
+      state.progress = {text: 'Ready'};
       if (state.stopping || !result) {
         state.draft = prompt;
         return;
@@ -210,15 +235,15 @@ async function runPrompt(prompt) {
       return {...file, baseVersion: existing ? selectedFile.version : null, before: existing ? selectedFile.content : null};
     }).filter(Boolean);
     const skipped = proposals.length < result.files.length
-      ? '\n\nকিছু বিদ্যমান ফাইলের প্রস্তাব বাদ গেছে। সম্পাদনার আগে ফাইলটি খুলুন এবং বড় ফাইল হলে বর্তমান সংস্করণটি সরাসরি ব্যবহার করুন।' : '';
-    const noFiles = proposals.length ? '' : '\n\nপর্যালোচনার জন্য কোনো ফাইল প্রস্তাব আসেনি।';
-    const answer = (result.answer || (proposals.length ? 'ফাইলের প্রস্তাব দেখুন।' : '')) + skipped + noFiles;
+      ? '\n\nSome existing files were skipped. Open the file before requesting an edit. For large files, edit the code directly.' : '';
+    const noFiles = proposals.length ? '' : '\n\nNo files were proposed for review.';
+    const answer = (result.answer || (proposals.length ? 'Review the proposed files.' : '')) + skipped + noFiles;
     await api(projectPath() + '/messages', 'POST', {role: 'assistant', body: answer});
     project.messages.push({role: 'assistant', body: answer});
     state.proposals = proposals;
   } catch (error) {
     state.draft = prompt;
-    if (state.progress?.text !== 'চালু আছে') state.progress = null;
+    if (state.progress?.text !== 'Ready') state.progress = null;
     throw error;
   } finally {
     state.busy = false;
@@ -232,17 +257,17 @@ function snippet(content) {
 }
 function fileViews(file, code, proposed = false) {
   if (!canPreview(file.path)) {
-    return el('div', {class: 'file-view'}, code, note('প্রিভিউ HTML ফাইলের জন্য উপলভ্য।'));
+    return el('div', {class: 'file-view'}, code, note('Preview is available for HTML files.'));
   }
   const projectId = state.project.id;
   const savedPaths = new Set(state.project.files.map(item => item.path));
   const draftStyles = new Map(proposed ? state.proposals.map(item => [item.path, item.content]) : []);
   const codePanel = el('div', {class: 'code-panel'}, code);
   const previewPanel = el('div', {class: 'preview-panel', hidden: true});
-  const group = el('div', {class: 'file-tabs', role: 'group', 'aria-label': file.path + ' দেখুন'});
+  const group = el('div', {class: 'file-tabs', role: 'group', 'aria-label': file.path + ' views'});
   let requested = false;
-  const codeButton = button('কোড', () => select(false));
-  const previewButton = button('প্রিভিউ', () => select(true));
+  const codeButton = button('Code', () => select(false));
+  const previewButton = button('Preview', () => select(true));
   group.append(codeButton, previewButton);
   function select(showPreview) {
     codeButton.setAttribute('aria-pressed', String(!showPreview));
@@ -253,7 +278,7 @@ function fileViews(file, code, proposed = false) {
   }
   async function loadPreview() {
     requested = true;
-    const status = note('প্রিভিউ তৈরি হচ্ছে…');
+    const status = note('Preparing preview…');
     status.setAttribute('role', 'status');
     previewPanel.replaceChildren(status);
     try {
@@ -264,12 +289,12 @@ function fileViews(file, code, proposed = false) {
         return css.content;
       });
       previewPanel.replaceChildren(el('iframe', {
-        class: 'preview-frame', title: file.path + ' প্রিভিউ', referrerPolicy: 'no-referrer',
+        class: 'preview-frame', title: file.path + ' preview', referrerPolicy: 'no-referrer',
         srcdoc: source, sandbox: ''
-      }), note('HTML ও CSS প্রিভিউ। JavaScript ও বাইরের রিসোর্স বন্ধ।'));
+      }), note('HTML and CSS preview. JavaScript and external resources are disabled.'));
     } catch {
       requested = false;
-      status.textContent = 'প্রিভিউ খোলা যায়নি। আবার প্রিভিউ চাপুন।';
+      status.textContent = 'Could not open the preview. Select Preview to retry.';
     }
   }
   select(false);
@@ -286,45 +311,45 @@ async function saveProposal(proposal) {
   state.file = {...result, content: proposal.content};
   state.proposals = state.proposals.filter(file => file !== proposal);
   render();
-  flash('ফাইল সেভ হয়েছে।');
+  flash('File saved.');
 }
 function inspector() {
-  return el('aside', {class: 'inspector'}, el('div', {class: 'section-title'}, el('h2', {}, 'ফাইল পর্যালোচনা'),
-      button(state.manual ? 'বন্ধ করুন' : 'নিজে কোড যোগ করুন', () => { state.manual = !state.manual; render(); }, '', state.busy)),
+  return el('aside', {class: 'inspector'}, el('div', {class: 'section-title'}, el('h2', {}, 'File Review'),
+      button(state.manual ? 'Close' : 'Add Code', () => { state.manual = !state.manual; render(); }, '', state.busy)),
     state.manual && el('div', {class: 'file-card'}, form(data => {
       const path = data.get('path');
       const content = data.get('content');
       if (!path.split('/').every(part => /^[a-zA-Z0-9_. -]+$/.test(part) &&
           part.trim() === part && !['.','..'].includes(part)) || storage.encode(content).length > 96 * 1024) {
-        throw new Error('আপেক্ষিক ASCII ফাইলপথ ও সর্বোচ্চ ৯৬ KiB কোড দিন।');
+        throw new Error('Enter a relative ASCII file path and up to 96 KiB of code.');
       }
       const existing = state.project.files.find(file => file.path === path);
-      if (existing && state.file?.path !== path) throw new Error('বিদ্যমান ফাইলটি আগে খুলুন।');
+      if (existing && state.file?.path !== path) throw new Error('Open the existing file first.');
       const proposal = {path, content, baseVersion: existing ? state.file.version : null,
         before: existing ? state.file.content : null};
       state.proposals = [...state.proposals.filter(file => file.path !== path), proposal];
       state.manual = false;
       render();
-    }, field('ফাইলের পথ', 'path', {required: true, maxLength: 240, value: state.file?.path ?? '', placeholder: 'src/main.py'}),
-    el('label', {}, 'কোড', el('textarea', {name: 'content', rows: 6, value: state.file?.content ?? ''})),
-    submit('পর্যালোচনায় পাঠান', state.busy))),
+    }, field('File path', 'path', {required: true, maxLength: 240, value: state.file?.path ?? '', placeholder: 'src/main.py'}),
+    el('label', {}, 'Code', el('textarea', {name: 'content', rows: 6, value: state.file?.content ?? ''})),
+    submit('Review Code', state.busy))),
     !state.manual && !state.proposals.length && !state.file && el('div', {class: 'empty-file'},
       el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '⌑'),
-      el('h3', {}, 'ফাইল নির্বাচন করুন'), note('সেভ করা ফাইল অথবা মডেলের প্রস্তাব এখানে দেখতে পাবেন।')),
+      el('h3', {}, 'Select a file'), note('Open a saved file or review a proposed change here.')),
     state.proposals.map(proposal => el('article', {class: 'file-card'},
       el('div', {class: 'file-heading'}, el('strong', {}, proposal.path),
-        el('span', {}, proposal.before === null ? 'নতুন ফাইল' : 'প্রস্তাবিত পরিবর্তন')),
+        el('span', {}, proposal.before === null ? 'New file' : 'Proposed changes')),
       fileViews(proposal, [
-        proposal.before !== null && el('details', {}, el('summary', {}, 'বর্তমান কোড'), snippet(proposal.before)),
+        proposal.before !== null && el('details', {}, el('summary', {}, 'Current code'), snippet(proposal.before)),
         snippet(proposal.content)
       ], true),
       el('div', {class: 'actions'},
-        button('অনুমোদন ও সেভ', eventlessSave(proposal), 'primary', state.busy),
-        button('বাদ দিন', () => { state.proposals = state.proposals.filter(file => file !== proposal); render(); }, '', state.busy)))),
+        button('Approve and Save', eventlessSave(proposal), 'primary', state.busy),
+        button('Discard', () => { state.proposals = state.proposals.filter(file => file !== proposal); render(); }, '', state.busy)))),
     state.file && el('article', {class: 'file-card'}, el('div', {class: 'file-heading'},
-      el('strong', {}, state.file.path), el('span', {}, 'সেভ করা ফাইল')),
+      el('strong', {}, state.file.path), el('span', {}, 'Saved file')),
     fileViews(state.file, snippet(state.file.content)), el('div', {class: 'actions'},
-      button('কপি', async () => { await navigator.clipboard.writeText(state.file.content); flash('কোড কপি হয়েছে।'); }),
+      button('Copy', async () => { await navigator.clipboard.writeText(state.file.content); flash('Code copied.'); }),
       download(filePath(state.file.path)))));
 }
 function eventlessSave(proposal) {
@@ -336,31 +361,31 @@ function eventlessSave(proposal) {
 }
 function studio() {
   if (!state.project) return el('section', {class: 'welcome no-project'},
-    el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '⌘'), el('h1', {}, 'প্রথম প্রজেক্ট তৈরি করুন'),
-    note('বাঁ পাশের ঘরে প্রজেক্টের নাম লিখে শুরু করুন।'));
-  const examples = ['একটি সাধারণ HTML ল্যান্ডিং পেজ বানাও', 'Write a Python function that counts words', 'তিন ফাইলে একটি ক্যালকুলেটর তৈরি করো'];
+    el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '⌘'), el('h1', {}, 'Create your first project'),
+    note('Enter a project name in the sidebar.'));
+  const examples = ['Create a simple HTML landing page', 'Write a Python function that counts words', 'Create a calculator in three files'];
   return el('div', {class: 'studio'}, el('main', {class: 'chat'},
-    el('div', {class: 'section-title'}, el('h2', {}, state.project.name), el('span', {}, 'স্টুডিও')),
+    el('div', {class: 'section-title'}, el('h2', {}, state.project.name), el('span', {}, 'Studio')),
     el('div', {class: 'conversation', 'aria-live': 'polite'},
       state.project.messages.length === 0 && el('div', {class: 'welcome'},
         el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '✦'),
-        el('h1', {}, 'আজ কী তৈরি করবেন?'),
-        note('নতুন কোড লিখুন, সেভ করা ফাইল সংশোধন করুন, অথবা নিজের কোডের নিরাপত্তা খতিয়ে দেখুন।'),
+        el('h1', {}, 'What are you building?'),
+        note('Write code, edit a saved file, or review your own code for security issues.'),
         el('div', {class: 'suggestions'}, examples.map(example => button(example + ' ↗', () => {
           const input = document.querySelector('#prompt');
           input.value = example;
           input.focus();
         }, '', state.busy)))),
       state.project.messages.map(message => el('article', {class: 'message ' + message.role},
-        el('strong', {}, message.role === 'user' ? 'আপনি' : 'কোডঘর'), el('p', {}, message.body)))),
+        el('strong', {}, message.role === 'user' ? 'You' : 'Kodoghor'), el('p', {}, message.body)))),
     form(async data => runPrompt(data.get('prompt')),
       el('div', {class: 'composer'},
         state.file && el('div', {class: 'actions'}, el('span', {class: 'chip'}, state.file.path),
-          button('প্রসঙ্গ থেকে সরান', () => { state.draft = document.querySelector('#prompt').value; state.file = null; render(); }, 'plain', state.busy)),
+          button('Remove from context', () => { state.draft = document.querySelector('#prompt').value; state.file = null; render(); }, 'plain', state.busy)),
         el('textarea', {id: 'prompt', name: 'prompt', value: state.draft ?? '', rows: 3, maxLength: 1100,
-          required: true, disabled: state.busy, placeholder: 'বাংলা বা ইংরেজিতে নির্দেশ লিখুন…', 'aria-label': 'নির্দেশ'}),
+          required: true, disabled: state.busy, placeholder: 'Write a prompt in Bengali or English…', 'aria-label': 'Prompt'}),
         el('div', {class: 'compose-bottom'},
-          el('small', {}, 'কোড আপনার অনুমোদনের পরে সেভ হবে।'), submit(state.busy ? 'কাজ চলছে…' : 'পাঠান ↑', state.busy)))),
+          el('small', {}, 'Code is saved after you approve it.'), submit(state.busy ? 'Working…' : 'Send ↑', state.busy)))),
     modelStatus()), inspector());
 }
 async function openAdmin() {
@@ -372,50 +397,50 @@ async function openAdmin() {
 }
 function admin() {
   const current = state.edit;
-  const kinds = {rule: 'নিয়ম', example: 'প্রশ্ন–উত্তরের উদাহরণ', reference: 'কোড রেফারেন্স'};
+  const kinds = {rule: 'Rule', example: 'Question and answer example', reference: 'Code reference'};
   return el('main', {class: 'admin'},
-    el('h1', {}, 'AI শেখান'),
-    note('নিয়ম, উদাহরণ ও রেফারেন্স পরের উত্তরের নির্দেশনা হিসেবে যোগ করুন। মডেলের ওজন বদলায় না।'),
-    el('section', {class: 'admin-card'}, el('h2', {}, 'আমন্ত্রণ'),
-      button('একবার ব্যবহারযোগ্য আমন্ত্রণ তৈরি করুন', async () => {
+    el('h1', {}, 'Teach AI'),
+    note('Add rules, examples, and references to guide responses.'),
+    el('section', {class: 'admin-card'}, el('h2', {}, 'Invitations'),
+      button('Create a single-use invitation', async () => {
         state.invite = (await api('admin/invites', 'POST', {})).code;
         render();
       }),
       state.invite && el('p', {class: 'invite'}, el('code', {}, state.invite),
-        button('আমন্ত্রণ লিংক কপি', async () => {
+        button('Copy invitation link', async () => {
           await navigator.clipboard.writeText(location.origin + '/#invite=' + state.invite);
-          flash('আমন্ত্রণ লিংক কপি হয়েছে।');
+          flash('Invitation link copied.');
         }))),
-    el('section', {class: 'admin-card'}, el('h2', {}, current ? 'নির্দেশনা সম্পাদনা' : 'নির্দেশনা যোগ করুন'),
+    el('section', {class: 'admin-card'}, el('h2', {}, current ? 'Edit guidance' : 'Add guidance'),
       form(async data => {
         const upload = data.get('upload');
         const payload = {kind: data.get('kind'), title: data.get('title'), body: data.get('body'), shared: data.has('shared')};
         if (upload?.name) {
-          if (upload.size > 96 * 1024) throw new Error('রেফারেন্সের সীমা ৯৬ KiB।');
+          if (upload.size > 96 * 1024) throw new Error('Reference files must be 96 KiB or smaller.');
           payload.upload = await upload.text();
-          if (storage.encode(payload.upload).length > 96 * 1024) throw new Error('টেক্সটের আকার ৯৬ KiB ছাড়িয়েছে।');
+          if (storage.encode(payload.upload).length > 96 * 1024) throw new Error('Text exceeds 96 KiB.');
         }
         await api('admin/guidance' + (current ? '/' + current.id : ''), current ? 'PUT' : 'POST', payload);
         await openAdmin();
-        flash('নির্দেশনা সেভ হয়েছে।');
-      }, el('label', {}, 'ধরন', el('select', {name: 'kind', onchange: event => {
+        flash('Guidance saved.');
+      }, el('label', {}, 'Type', el('select', {name: 'kind', onchange: event => {
         document.querySelector('#ref-upload').hidden = event.target.value !== 'reference';
       }}, Object.entries(kinds).map(([value,label]) => el('option', {value, selected: current?.kind === value}, label)))),
-      field('শিরোনাম', 'title', {required: true, value: current?.title ?? ''}),
-      el('label', {}, 'নিয়ম, প্রশ্ন–উত্তর অথবা রেফারেন্সের বিবরণ',
+      field('Title', 'title', {required: true, value: current?.title ?? ''}),
+      el('label', {}, 'Rule, question and answer, or reference description',
         el('textarea', {name: 'body', value: current?.body ?? '', rows: 5})),
-      el('div', {id: 'ref-upload', hidden: current?.kind !== 'reference'}, field('UTF-8 কোড ফাইল (ঐচ্ছিক)', 'upload', {type: 'file'})),
+      el('div', {id: 'ref-upload', hidden: current?.kind !== 'reference'}, field('UTF-8 code file (optional)', 'upload', {type: 'file'})),
       el('label', {class: 'check'}, el('input', {type: 'checkbox', name: 'shared', checked: Boolean(current?.shared)}),
-        'ব্যবহারকারীর ব্রাউজারে পাঠানো যাবে'),
-      el('div', {class: 'actions'}, submit('সেভ করুন'), current && button('বাতিল', () => { state.edit = null; render(); })))),
-    el('section', {class: 'admin-card'}, el('h2', {}, 'সেভ করা নির্দেশনা'),
-      state.guidance.length === 0 && note('এখনও কোনো নির্দেশনা যোগ করা হয়নি।'),
+        'Share with users\' browsers'),
+      el('div', {class: 'actions'}, submit('Save'), current && button('Cancel', () => { state.edit = null; render(); })))),
+    el('section', {class: 'admin-card'}, el('h2', {}, 'Saved guidance'),
+      state.guidance.length === 0 && note('No guidance added yet.'),
       state.guidance.map(item => el('article', {class: 'guidance-row'},
-        el('div', {}, el('strong', {}, item.title), note(kinds[item.kind] + ' · ' + (item.shared ? 'শেয়ার করা' : 'ব্যক্তিগত'))),
-        el('div', {class: 'actions'}, item.uploaded && download('admin/guidance/' + item.id + '?file=1', 'রেফারেন্স'),
-          button('সম্পাদনা', () => { state.edit = item; render(); }),
-          button('মুছুন', async () => {
-            if (!confirm('এই নির্দেশনাটি মুছে ফেলবেন?')) return;
+        el('div', {}, el('strong', {}, item.title), note(kinds[item.kind] + ' · ' + (item.shared ? 'Shared' : 'Private'))),
+        el('div', {class: 'actions'}, item.uploaded && download('admin/guidance/' + item.id + '?file=1', 'Reference'),
+          button('Edit', () => { state.edit = item; render(); }),
+          button('Delete', async () => {
+            if (!confirm('Delete this guidance?')) return;
             await api('admin/guidance/' + item.id, 'DELETE');
             await openAdmin();
           }))))));
@@ -423,19 +448,19 @@ function admin() {
 function render() {
   root.replaceChildren(
     el('header', {class: 'topbar'}, brand(),
-      state.user ? el('div', {class: 'top-actions'},
-        state.user.role === 'admin' && button(state.page === 'admin' ? 'স্টুডিও' : 'AI শেখান', async () => {
+      el('div', {class: 'top-actions'},
+        themeControl(),
+        state.user?.role === 'admin' && button(state.page === 'admin' ? 'Studio' : 'Teach AI', async () => {
           if (state.page === 'admin') { state.page = 'studio'; render(); }
           else await openAdmin();
         }, '', state.busy),
-        el('span', {class: 'email'}, state.user.email),
-        button('লগআউট', async () => {
+        state.user && el('span', {class: 'email'}, state.user.email),
+        state.user && button('Log out', async () => {
           await api('auth/logout', 'POST', {});
           Object.assign(state, {user: null, projects: [], project: null, file: null, proposals: [],
             guidance: [], draft: '', invite: '', edit: null, manual: false, mode: 'login'});
           render();
-        }, '', state.busy))
-      : el('span', {class: 'local-label'}, 'WebGPU · স্থানীয় AI')),
+        }, '', state.busy))),
     el('div', {id: 'notice', class: 'notice', role: 'status'}),
     state.user ? el('div', {class: 'workspace'}, sidebar(), state.page === 'admin' ? admin() : studio()) : auth());
   const conversation = document.querySelector('.conversation');
@@ -444,5 +469,5 @@ function render() {
 render();
 fetch('/api/auth/me').then(async response => {
   if (response.ok) await signedIn(await response.json());
-  else if (response.status !== 401) flash('সেশন যাচাই করা যায়নি।', true);
+  else if (response.status !== 401) flash('Could not verify your session.', true);
 }).catch(error => flash(error.message, true));

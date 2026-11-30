@@ -20,9 +20,9 @@ function requireValid(condition, status, message) {
 }
 const text = (value, max) => typeof value === 'string' && encoder.encode(value).length <= max;
 async function body(request) {
-  requireValid(request.headers.get('Content-Type')?.split(';')[0] === 'application/json', 415, 'JSON প্রয়োজন।');
+  requireValid(request.headers.get('Content-Type')?.split(';')[0] === 'application/json', 415, 'JSON is required.');
   const reader = request.body?.getReader();
-  requireValid(reader, 400, 'অনুরোধ খালি।');
+  requireValid(reader, 400, 'The request body is empty.');
   const decoder = new TextDecoder();
   let raw = '', size = 0;
   while (true) {
@@ -31,7 +31,7 @@ async function body(request) {
     size += value.length;
     if (size > 750_000) {
       await reader.cancel();
-      throw new HttpError(413, 'অনুরোধের আকার বেশি।');
+      throw new HttpError(413, 'The request body is too large.');
     }
     raw += decoder.decode(value, {stream: true});
   }
@@ -39,7 +39,7 @@ async function body(request) {
     const parsed = JSON.parse(raw + decoder.decode());
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
   } catch {}
-  throw new HttpError(400, 'JSON সঠিক নয়।');
+  throw new HttpError(400, 'Invalid JSON.');
 }
 async function passwordHash(password, salt) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
@@ -82,7 +82,7 @@ export async function onRequest({request, env, params, waitUntil}) {
   };
   try {
     if (method !== 'GET') {
-      requireValid(request.headers.get('Origin') === url.origin, 403, 'অনুরোধের উৎস অনুমোদিত নয়।');
+      requireValid(request.headers.get('Origin') === url.origin, 403, 'The request origin is not allowed.');
     }
     if (section === 'auth' && parts.length === 2 && method === 'POST' &&
         ['login', 'register'].includes(id)) {
@@ -90,21 +90,21 @@ export async function onRequest({request, env, params, waitUntil}) {
       const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
       requireValid(text(email, 254) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
         text(data.password, 256) && data.password.length >= (id === 'login' ? 1 : 12),
-      400, 'সঠিক ইমেইল ও পাসওয়ার্ড দিন। নতুন পাসওয়ার্ড অন্তত ১২ অক্ষরের হতে হবে।');
+      400, 'Enter a valid email and password. New passwords must be at least 12 characters.');
       const window = Math.floor(now() / 600);
       const source = await hash(request.headers.get('CF-Connecting-IP') ?? email);
       const limit = await db(`INSERT INTO auth_limits (source, window, attempts) VALUES (?, ?, 1)
         ON CONFLICT(source) DO UPDATE SET attempts = CASE WHEN window=excluded.window
         THEN attempts+1 ELSE 1 END, window=excluded.window RETURNING attempts`, source, window).first();
-      requireValid(limit.attempts <= 20, 429, 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+      requireValid(limit.attempts <= 20, 429, 'Too many attempts. Try again in a few minutes.');
       waitUntil(db('DELETE FROM auth_limits WHERE window < ?', window - 2).run().catch(() => {}));
       let user = await db('SELECT * FROM users WHERE email=?', email).first();
       if (id === 'login') {
         const [salt, expected] = (user?.password ?? 'dummy:' + '0'.repeat(64)).split(':');
         const actual = await passwordHash(data.password, salt);
-        requireValid(user && equals(actual, expected), 401, 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
+        requireValid(user && equals(actual, expected), 401, 'Incorrect email or password.');
       } else {
-        requireValid(typeof data.token === 'string' && /^[a-f0-9]{64}$/.test(data.token), 403, 'আমন্ত্রণ লিংক বা কোড সঠিক নয়।');
+        requireValid(typeof data.token === 'string' && /^[a-f0-9]{64}$/.test(data.token), 403, 'Invalid invitation link or code.');
         const userId = crypto.randomUUID();
         const salt = token();
         const stored = salt + ':' + await passwordHash(data.password, salt);
@@ -115,7 +115,7 @@ export async function onRequest({request, env, params, waitUntil}) {
             userId, email, stored, invite, now(), email),
           db('UPDATE invites SET used_by=? WHERE hash=? AND EXISTS(SELECT 1 FROM users WHERE id=?)', userId, invite, userId)
         ]);
-        requireValid(result.meta.changes === 1, 409, 'আমন্ত্রণের মেয়াদ শেষ, ইমেইল মিলছে না, অথবা অ্যাকাউন্ট ইতিমধ্যে তৈরি হয়েছে।');
+        requireValid(result.meta.changes === 1, 409, 'The invitation is unavailable, the email does not match, or the account already exists.');
         user = await db('SELECT id,email,role FROM users WHERE id=?', userId).first();
       }
       const raw = token();
@@ -129,7 +129,7 @@ export async function onRequest({request, env, params, waitUntil}) {
     const sessionHash = session && await hash(session);
     const user = sessionHash && await db(`SELECT users.id, email, role FROM sessions
       JOIN users ON users.id=sessions.user_id WHERE sessions.hash=? AND expires>?`, sessionHash, now()).first();
-    requireValid(user, 401, 'লগইন করুন।');
+    requireValid(user, 401, 'Log in to continue.');
     if (section === 'auth' && parts.length === 2) {
       if (id === 'me' && method === 'GET') return json({email: user.email, role: user.role});
       if (id === 'logout' && method === 'POST') {
@@ -142,7 +142,7 @@ export async function onRequest({request, env, params, waitUntil}) {
       if (method === 'GET') return json((await db('SELECT id,name FROM projects WHERE owner_id=? ORDER BY created_at DESC', user.id).all()).results);
       if (method === 'POST') {
         const {name} = await body(request);
-        requireValid(text(name, 150) && name.trim(), 400, 'প্রজেক্টের নাম দিন।');
+        requireValid(text(name, 150) && name.trim(), 400, 'Enter a project name.');
         const project = {id: crypto.randomUUID(), name: name.trim()};
         await db('INSERT INTO projects(id,owner_id,name) VALUES (?,?,?)', project.id, user.id, project.name).run();
         return json(project, 201);
@@ -150,7 +150,7 @@ export async function onRequest({request, env, params, waitUntil}) {
     }
     if (section === 'projects' && id) {
       const project = await db('SELECT id,name FROM projects WHERE id=? AND owner_id=?', id, user.id).first();
-      requireValid(project, 404, 'প্রজেক্ট পাওয়া যায়নি।');
+      requireValid(project, 404, 'Project not found.');
       if (parts.length === 2 && method === 'GET') {
         const [files, messages] = await env.DB.batch([
           db('SELECT path,version FROM files WHERE project_id=? ORDER BY path', id),
@@ -160,32 +160,32 @@ export async function onRequest({request, env, params, waitUntil}) {
       }
       if (resource === 'messages' && parts.length === 3 && method === 'POST') {
         const {role, body: message} = await body(request);
-        requireValid(['user','assistant'].includes(role) && text(message, 30_000) && message.trim(), 400, 'বার্তাটি সঠিক নয়।');
+        requireValid(['user','assistant'].includes(role) && text(message, 30_000) && message.trim(), 400, 'Invalid message.');
         await db('INSERT INTO messages(project_id,role,body) VALUES (?,?,?)', id, role, message).run();
         return json({}, 201);
       }
       if (resource === 'files' && parts.length === 3) {
         if (method === 'GET') {
           const path = url.searchParams.get('path');
-          requireValid(validPath(path), 400, 'ফাইলের পথ সঠিক নয়।');
+          requireValid(validPath(path), 400, 'Invalid file path.');
           const lookup = db('SELECT * FROM files WHERE project_id=? AND path=?', id, path);
           let file = await lookup.first();
-          requireValid(file, 404, 'ফাইল পাওয়া যায়নি।');
+          requireValid(file, 404, 'File not found.');
           let object = await env.FILES.get(file.object_key);
           if (!object) {
             file = await lookup.first();
             if (file) object = await env.FILES.get(file.object_key);
           }
-          requireValid(object, 503, 'ফাইলটি এখন পড়া যাচ্ছে না।');
+          requireValid(object, 503, 'Could not read the file right now.');
           if (url.searchParams.get('download') === '1') return download(object, path);
           return json({path, version: file.version, content: await object.text()});
         }
         if (method === 'PUT') {
           const {path, content, baseVersion} = await body(request);
           requireValid(validPath(path) && text(content, MAX_FILE) &&
-            (baseVersion === null || text(baseVersion, 64)), 400, 'ফাইলের পথ, সংস্করণ বা আকার সঠিক নয়।');
+            (baseVersion === null || text(baseVersion, 64)), 400, 'Invalid file path, version, or size.');
           const current = await db('SELECT * FROM files WHERE project_id=? AND path=?', id, path).first();
-          requireValid((current?.version ?? null) === baseVersion, 409, 'ফাইল বদলে গেছে। নতুন প্রস্তাব তৈরি করুন।');
+          requireValid((current?.version ?? null) === baseVersion, 409, 'The file changed. Create a new proposal.');
           const version = crypto.randomUUID();
           const key = `projects/${id}/${version}`;
           await env.FILES.put(key, content);
@@ -194,7 +194,7 @@ export async function onRequest({request, env, params, waitUntil}) {
               key, version, id, path, baseVersion).run()
             : await db('INSERT OR IGNORE INTO files VALUES (?,?,?,?)', id, path, key, version).run();
           if (!result.meta.changes) retire(key);
-          requireValid(result.meta.changes, 409, 'ফাইল বদলে গেছে। নতুন প্রস্তাব তৈরি করুন।');
+          requireValid(result.meta.changes, 409, 'The file changed. Create a new proposal.');
           retire(current?.object_key);
           return json({path, version});
         }
@@ -203,7 +203,7 @@ export async function onRequest({request, env, params, waitUntil}) {
 
     if (section === 'context' && parts.length === 1 && method === 'POST') {
       const {prompt} = await body(request);
-      requireValid(text(prompt, 12_000), 400, 'নির্দেশটি বেশি দীর্ঘ।');
+      requireValid(text(prompt, 12_000), 400, 'The prompt is too long.');
       const words = value => new Set(value.toLowerCase().match(/[\p{L}\p{M}\p{N}_+#.-]+/gu) ?? []);
       const query = words(prompt);
       const {results} = await db('SELECT kind,title,body,object_key FROM guidance WHERE shared=1 ORDER BY id LIMIT 200').all();
@@ -221,7 +221,7 @@ export async function onRequest({request, env, params, waitUntil}) {
     }
 
     if (section === 'admin') {
-      requireValid(user.role === 'admin', 403, 'অ্যাডমিনের অনুমতি প্রয়োজন।');
+      requireValid(user.role === 'admin', 403, 'Administrator access is required.');
       if (id === 'invites' && parts.length === 2 && method === 'POST') {
         const code = token();
         await db('INSERT INTO invites(hash,expires) VALUES (?,?)', await hash(code), now() + WEEK).run();
@@ -234,7 +234,7 @@ export async function onRequest({request, env, params, waitUntil}) {
         if (method === 'GET' && resource) {
           const row = await db('SELECT object_key FROM guidance WHERE id=?', resource).first();
           const object = row?.object_key && await env.FILES.get(row.object_key);
-          requireValid(object, 404, 'রেফারেন্স পাওয়া যায়নি।');
+          requireValid(object, 404, 'Reference not found.');
           if (url.searchParams.get('download') === '1') return download(object, 'reference.txt');
           return json({content: await object.text()});
         }
@@ -243,9 +243,9 @@ export async function onRequest({request, env, params, waitUntil}) {
           requireValid(['rule','example','reference'].includes(kind) && text(title, 160) && title.trim() &&
             text(value, 12_000) && typeof shared === 'boolean' &&
             (upload === undefined || kind === 'reference' && text(upload, MAX_FILE)),
-          400, 'নিয়ম, উদাহরণ বা রেফারেন্সের তথ্য সঠিক নয়।');
+          400, 'Invalid rule, example, or reference.');
           const row = resource && await db('SELECT object_key FROM guidance WHERE id=?', resource).first();
-          requireValid(!resource || row, 404, 'আইটেম পাওয়া যায়নি।');
+          requireValid(!resource || row, 404, 'Item not found.');
           const key = upload !== undefined ? 'references/' + crypto.randomUUID() : kind === 'reference' ? row?.object_key ?? null : null;
           if (upload !== undefined) await env.FILES.put(key, upload);
           const result = resource
@@ -253,22 +253,22 @@ export async function onRequest({request, env, params, waitUntil}) {
               kind,title,value,Number(shared),key,resource,row.object_key).run()
             : await db('INSERT INTO guidance VALUES (?,?,?,?,?,?)', crypto.randomUUID(),kind,title,value,Number(shared),key).run();
           if (!result.meta.changes && upload !== undefined) retire(key);
-          requireValid(result.meta.changes, 409, 'আইটেমটি বদলে গেছে। আবার খুলুন।');
+          requireValid(result.meta.changes, 409, 'The item changed. Open it again.');
           if (row?.object_key !== key) retire(row?.object_key);
           return json({}, resource ? 200 : 201);
         }
         if (method === 'DELETE' && resource) {
           const row = await db('DELETE FROM guidance WHERE id=? RETURNING object_key', resource).first();
-          requireValid(row, 404, 'আইটেম পাওয়া যায়নি।');
+          requireValid(row, 404, 'Item not found.');
           retire(row.object_key);
           return json({});
         }
       }
     }
-    return json({error: 'পাওয়া যায়নি।'}, 404);
+    return json({error: 'Not found.'}, 404);
   } catch (error) {
     if (error instanceof HttpError) return json({error: error.message}, error.status);
     console.error(error);
-    return json({error: 'সার্ভারে সমস্যা হয়েছে। আবার চেষ্টা করুন।'}, 500);
+    return json({error: 'Something went wrong on the server. Try again.'}, 500);
   }
 }

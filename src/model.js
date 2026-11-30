@@ -18,7 +18,7 @@ files array for an explanation or refusal. Keep tasks and changes small enough t
 export async function loadModel(onProgress) {
   if (engine) return engine;
   const adapter = await navigator.gpu?.requestAdapter();
-  if (!adapter) throw new Error('এই ব্রাউজার বা ডিভাইসে WebGPU পাওয়া যায়নি। WebGPU-সমর্থিত ব্রাউজার ও GPU দিয়ে চেষ্টা করুন।');
+  if (!adapter) throw new Error('WebGPU is unavailable. Try a browser and device that support WebGPU.');
   worker = new Worker(new URL('./model-worker.js', import.meta.url), {type: 'module'});
   try {
     engine = await CreateWebWorkerMLCEngine(worker, MODEL, {initProgressCallback: onProgress});
@@ -34,7 +34,7 @@ export function parseProposal(raw) {
   const value = JSON.parse(raw);
   const encoder = new TextEncoder();
   if (!value || typeof value.answer !== 'string' || !Array.isArray(value.files) || value.files.length > 8) {
-    throw new Error('মডেল সঠিক ফরম্যাটে উত্তর দেয়নি। আরও ছোট নির্দেশ দিয়ে চেষ্টা করুন।');
+    throw new Error('The model returned an invalid response. Try a shorter prompt.');
   }
   const seen = new Set();
   for (const file of value.files) {
@@ -42,7 +42,7 @@ export function parseProposal(raw) {
     if (typeof path !== 'string' || path.length > 240 || path.includes('\\') ||
         !path.split('/').every(part => /^[\w. -]+$/.test(part) && part.trim() === part && !['.','..'].includes(part)) ||
         seen.has(path) || typeof content !== 'string' || encoder.encode(content).length > 96 * 1024) {
-      throw new Error('প্রস্তাবিত ফাইলের নাম, আকার বা বিষয়বস্তু গ্রহণযোগ্য নয়।');
+      throw new Error('The proposed file name, size, or contents are invalid.');
     }
     seen.add(path);
   }
@@ -85,6 +85,6 @@ export async function generate(engine, {prompt, guidance, history, paths, file},
     onOutput(output.length);
   }
   if (finish === 'abort') return null;
-  if (finish !== 'stop') throw new Error('উত্তর অসম্পূর্ণ হয়েছে। কাজটি ছোট ভাগে দিন।');
+  if (finish !== 'stop') throw new Error('The response was incomplete. Try asking for a smaller change.');
   return parseProposal(output);
 }

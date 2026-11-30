@@ -7,6 +7,8 @@ test('screenshot prompt proposes a complete HTML file without inference', () => 
   const prompt = 'amake hello world page create kore dao';
   const first = quickStart(prompt, [], null);
   assert.equal(first.files[0].path, 'index.html');
+  assert.match(first.answer, /[\p{Script=Bengali}]/u);
+  assert.match(quickStart('Create a Hello World page', [], null).answer, /^Proposed/);
   assert.match(first.files[0].content, /<h1>Hello, World!<\/h1>/);
   assert.equal(quickStart(prompt, ['index.html', 'hello-world.html'], null).files[0].path, 'hello-world-2.html');
   assert.equal(quickStart(prompt, [], {path: 'index.html'}), null);
@@ -30,5 +32,5 @@ test('streams progress and emits a complete, parsed file proposal', async () => 
 });
 test('aborted and truncated generations never emit a partial file', async () => {
   assert.equal(await generate(mockModel(['{"files":'], 'abort'), context, () => {}), null);
-  await assert.rejects(generate(mockModel(['{"files":'], 'length'), context, () => {}), /অসম্পূর্ণ/);
+  await assert.rejects(generate(mockModel(['{"files":'], 'length'), context, () => {}), /incomplete/);
 });
