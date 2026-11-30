@@ -1,7 +1,7 @@
 import './style.css';
 import {imageSearchQuery} from '../lib/image-query.js';
 import {requestsOnlineResearch} from '../lib/online-research.js';
-import {collectProjectFiles, projectArchive} from '../lib/project-files.js';
+import {collectProjectFiles} from '../lib/project-files.js';
 import {directFileName, fetchSourceFile, saveDownload, searchReport} from './source-download.js';
 import {quickStart} from './quick-start.js';
 import {makePreview, projectPreviewEntries, styleSample} from './preview.js';
@@ -135,6 +135,7 @@ async function openProject(id) {
   state.file = null;
   state.projectView = null;
   state.previewPage = null;
+  state.openCodePath = null;
   state.proposals = [];
   state.manual = false;
   state.draft = '';
@@ -254,10 +255,10 @@ async function saveProposal(proposal) {
   render();
   flash('File saved.');
 }
-function projectTools() {
+function inspector() {
   const project = state.project;
   const files = collectProjectFiles(project.files, state.proposals);
-  if (!files.size) return null;
+  const drafts = new Map(state.proposals.map(proposal => [proposal.path, proposal]));
   const {pages, styles} = projectPreviewEntries([...files.keys()]);
   const supportsPreview = pages.length > 0 || styles.length > 0;
   const currentPath = pages.includes(state.previewPage) ? state.previewPage : pages[0];
@@ -265,9 +266,62 @@ function projectTools() {
     const file = files.get(path);
     if (!file) return null;
     if (typeof file.content === 'string') return file.content;
+    if (state.file?.path === path && state.file.version === file.version) return state.file.content;
     return (await api('projects/' + project.id + '/files?path=' + encodeURIComponent(path))).content;
   }
-  const view = el('div', {class: 'project-preview', hidden: true});
+
+  const view = el('div', {class: 'project-preview'});
+  const code = el('div', {class: 'project-code'},
+    state.manual && manualFileEditor(),
+    !files.size && !state.manual && note('No files to review yet.'),
+    [...files.keys()].sort().map(path => {
+      const draft = drafts.get(path);
+      const content = el('div', {class: 'code-file-content'});
+      let loaded = false;
+      let opening = false;
+      async function loadCode() {
+        if (loaded || opening) return;
+        opening = true;
+        content.replaceChildren(note('Loading code…'));
+        try {
+          const source = await readFile(path);
+          const downloadFile = draft
+            ? button('Download', () => saveDownload(new Blob([source], {type: 'text/plain;charset=utf-8'}),
+              path.split('/').at(-1)))
+            : download('projects/' + project.id + '/files?path=' + encodeURIComponent(path));
+          content.replaceChildren(
+            ...[draft?.before != null && el('details', {}, el('summary', {}, 'Current code'), snippet(draft.before)),
+              snippet(source),
+              el('div', {class: 'actions'},
+                button('Copy', async () => { await navigator.clipboard.writeText(source); flash('Code copied.'); }),
+                downloadFile,
+                draft && button('Approve and Save', eventlessSave(draft), 'primary', state.busy),
+                draft && button('Discard', () => {
+                  state.proposals = state.proposals.filter(item => item !== draft);
+                  render();
+                }, '', state.busy))].filter(Boolean));
+          loaded = true;
+        } catch {
+          content.replaceChildren(note('Could not load this file. Close and reopen it to retry.'));
+        } finally {
+          opening = false;
+        }
+      }
+      const file = el('details', {class: 'code-file', open: state.openCodePath === path,
+        ontoggle: () => {
+          if (file.open && !code.hidden) void loadCode();
+        }}, el('summary', {class: 'file-heading'},
+        el('strong', {}, path), el('span', {}, draft ? 'Proposed' : 'Saved')), content);
+      return file;
+    }));
+
+  const codeWorkspace = el('div', {class: 'code-workspace'},
+    el('div', {class: 'code-toolbar'},
+      button(state.manual ? 'Close editor' : 'Add Code', () => {
+        state.manual = !state.manual;
+        state.projectView = 'code';
+        render();
+      }, '', state.busy)), code);
   let renderId = 0;
   async function showPreview(path) {
     const id = ++renderId;
@@ -277,91 +331,61 @@ function projectTools() {
       const source = await makePreview({path: path || 'index.html', content}, readFile, styles);
       if (id !== renderId) return;
       view.replaceChildren(el('iframe', {class: 'preview-frame', title: path ? 'Project preview: ' + path : 'CSS style preview',
-        referrerPolicy: 'no-referrer', sandbox: '', srcdoc: source}),
-        note('HTML and CSS preview. JavaScript and external resources are disabled.'));
+        referrerPolicy: 'no-referrer', sandbox: '', srcdoc: source}));
     } catch {
       if (id === renderId) view.replaceChildren(note('Could not open the project preview.'));
     }
   }
-  const page = el('select', {class: 'preview-entry', 'aria-label': 'Preview page', hidden: true,
+  const page = el('select', {class: 'preview-entry', 'aria-label': 'Preview page',
     onchange: event => {
       state.previewPage = event.currentTarget.value;
       return showPreview(state.previewPage);
     }}, pages.map(path => el('option', {value: path, selected: path === currentPath}, path)));
+  const previewButton = button('Preview', () => selectView(true));
   const codeButton = button('Code', () => selectView(false));
-  const previewButton = supportsPreview ? button('Project Preview', () => selectView(true)) : null;
-  function selectView(show) {
+  function selectView(show, reset = true) {
     state.projectView = show ? 'preview' : 'code';
+    previewButton.setAttribute('aria-pressed', String(show));
     codeButton.setAttribute('aria-pressed', String(!show));
-    previewButton?.setAttribute('aria-pressed', String(show));
     view.hidden = !show;
+    code.hidden = show;
+    codeWorkspace.hidden = show;
     page.hidden = !show || pages.length < 2;
     if (show) return showPreview(page.value);
     renderId++;
-  }
-  const initialPreview = supportsPreview && state.projectView !== 'code';
-  void selectView(initialPreview);
-  let downloading = false;
-  const zip = button('Download ZIP', async () => {
-    if (downloading) return;
-    downloading = true;
-    zip.disabled = true;
-    try {
-      const archive = await projectArchive(files, readFile);
-      const name = project.name.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '');
-      saveDownload(new Blob([archive], {type: 'application/zip'}), (name || 'kodoghor-project') + '.zip');
-    } finally {
-      downloading = false;
-      zip.disabled = false;
+    if (reset) {
+      state.openCodePath = null;
+      code.querySelectorAll('details[open]').forEach(item => { item.open = false; });
     }
-  });
-  return el('section', {class: 'project-tools', 'aria-label': 'Project files'},
-    el('div', {class: 'project-tools-bar'},
-      el('div', {class: 'file-tabs', role: 'group', 'aria-label': 'Project views'}, codeButton, previewButton), zip), page,
-    state.proposals.length > 0 && note('Preview and ZIP include pending changes.'),
-    view);
+  }
+  void selectView(supportsPreview && state.projectView !== 'code' && !state.manual, false);
+  return el('aside', {class: 'inspector'},
+    el('div', {class: 'section-title'}, el('h2', {}, 'File Review'),
+      el('div', {class: 'file-tabs', role: 'group', 'aria-label': 'Project views'}, supportsPreview && previewButton, codeButton)),
+    el('section', {class: 'project-tools', 'aria-label': 'Project files'},
+      page, view, codeWorkspace));
 }
 
-function inspector() {
-  return el('aside', {class: 'inspector'}, el('div', {class: 'section-title'}, el('h2', {}, 'File Review'),
-      button(state.manual ? 'Close' : 'Add Code', () => { state.manual = !state.manual; render(); }, '', state.busy)),
-    projectTools(),
-    state.manual && el('div', {class: 'file-card'}, form(data => {
-      const path = data.get('path');
-      const content = data.get('content');
-      if (!path.split('/').every(part => /^[a-zA-Z0-9_. -]+$/.test(part) &&
-          part.trim() === part && !['.','..'].includes(part)) || storage.encode(content).length > 96 * 1024) {
-        throw new Error('Enter a relative ASCII file path and up to 96 KiB of code.');
-      }
-      const existing = state.project.files.find(file => file.path === path);
-      if (existing && state.file?.path !== path) throw new Error('Open the existing file first.');
-      const proposal = {path, content, baseVersion: existing ? state.file.version : null,
-        before: existing ? state.file.content : null};
-      state.proposals = [...state.proposals.filter(file => file.path !== path), proposal];
-      if (/\.(?:html?|css)$/i.test(path)) state.projectView = 'preview';
-      state.manual = false;
-      render();
-    }, field('File path', 'path', {required: true, maxLength: 240, value: state.file?.path ?? '', placeholder: 'src/main.py'}),
-    el('label', {}, 'Code', el('textarea', {name: 'content', rows: 6, value: state.file?.content ?? ''})),
-    submit('Review Code', state.busy))),
-    !state.manual && !state.proposals.length && !state.file && el('div', {class: 'empty-file'},
-      el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '⌑'),
-      el('h3', {}, 'Select a file'), note('Open a saved file or review a proposed change here.')),
-    state.proposals.map((proposal, index) => el('article', {class: 'file-card'},
-      el('div', {class: 'file-heading'}, el('strong', {}, proposal.path),
-        el('span', {}, proposal.before === null ? 'New file' : 'Proposed changes')),
-      proposal.before !== null && el('details', {}, el('summary', {}, 'Current code'), snippet(proposal.before)),
-      el('details', {open: index === 0}, el('summary', {}, 'Proposed code'), snippet(proposal.content)),
-      el('div', {class: 'actions'},
-        button('Approve and Save', eventlessSave(proposal), 'primary', state.busy),
-        button('Download', () => saveDownload(new Blob([proposal.content], {type: 'text/plain;charset=utf-8'}),
-          proposal.path.split('/').at(-1))),
-        button('Discard', () => { state.proposals = state.proposals.filter(file => file !== proposal); render(); }, '', state.busy)))),
-    state.file && el('article', {class: 'file-card'}, el('div', {class: 'file-heading'},
-      el('strong', {}, state.file.path), el('span', {}, 'Saved file')),
-    snippet(state.file.content), el('div', {class: 'actions'},
-      button('Copy', async () => { await navigator.clipboard.writeText(state.file.content); flash('Code copied.'); }),
-      download(filePath(state.file.path)))));
+function manualFileEditor() {
+  return el('div', {class: 'file-card'}, form(data => {
+    const path = data.get('path');
+    const content = data.get('content');
+    if (!path.split('/').every(part => /^[a-zA-Z0-9_. -]+$/.test(part) &&
+        part.trim() === part && !['.','..'].includes(part)) || storage.encode(content).length > 96 * 1024) {
+      throw new Error('Enter a relative ASCII file path and up to 96 KiB of code.');
+    }
+    const existing = state.project.files.find(file => file.path === path);
+    if (existing && state.file?.path !== path) throw new Error('Open the existing file first.');
+    const proposal = {path, content, baseVersion: existing ? state.file.version : null,
+      before: existing ? state.file.content : null};
+    state.proposals = [...state.proposals.filter(file => file.path !== path), proposal];
+    state.projectView = /\.(?:html?|css)$/i.test(path) ? 'preview' : 'code';
+    state.openCodePath = null;
+    state.manual = false;
+    render();
+  }, field('File path', 'path', {required: true, maxLength: 240, value: state.file?.path ?? '', placeholder: 'src/main.py'}),
+  el('label', {}, 'Code', el('textarea', {name: 'content', rows: 6, value: state.file?.content ?? ''})),
+  submit('Review Code', state.busy)));
 }
 function eventlessSave(proposal) {
   return async () => {

@@ -30,7 +30,7 @@ export const styleSample = `<!doctype html>
 </main>`;
 
 function localStylesheet(page, href) {
-  if (!href || /^(?:\w+:|\/\/)|[?#\\]/.test(href)) return null;
+  if (!href || /^(?:\w+:|\/\/)|[\\]/.test(href)) return null;
   const origin = 'https://preview.invalid';
   try {
     const url = new URL(href, origin + '/' + page.split('/').map(encodeURIComponent).join('/'));
@@ -41,18 +41,43 @@ function localStylesheet(page, href) {
   }
 }
 
+export async function resolveStylesheet(path, readStylesheet, ancestors = [], budget = {remaining: 48}) {
+  if (ancestors.length >= 5 || ancestors.includes(path) || budget.remaining <= 0) return '';
+  budget.remaining--;
+  const content = await readStylesheet(path);
+  if (typeof content !== 'string') return null;
+  const imports = [...content.matchAll(/^([ \t]*)@import\s+(?:url\(\s*)?(['"])([^'"]+)\2\s*\)?(?:[ \t]+([^;]+))?;/gmi)].slice(0, 12);
+  const expanded = await Promise.all(imports.map(async ([, , , href, media]) => {
+    const imported = localStylesheet(path, href);
+    if (!imported) return '';
+    const css = await resolveStylesheet(imported, readStylesheet, [...ancestors, path], budget);
+    if (!css || !media) return css || '';
+    return `@media ${media} {\n${css}\n}`;
+  }));
+  let result = '', cursor = 0;
+  imports.forEach((rule, index) => {
+    result += content.slice(cursor, rule.index) + expanded[index];
+    cursor = rule.index + rule[0].length;
+  });
+  return result + content.slice(cursor);
+}
+
 export async function makePreview(page, readStylesheet, fallbackStyles = []) {
   const template = document.createElement('template');
   template.innerHTML = page.content;
   template.content.querySelectorAll(blockedElements).forEach(node => node.remove());
   const links = [...template.content.querySelectorAll('link')];
   const styles = new Map();
+  const budget = {remaining: 48};
+  const readLocal = path => {
+    if (!styles.has(path) && styles.size < 24) styles.set(path, readStylesheet(path));
+    return styles.get(path);
+  };
   let linkedStyles = 0;
   await Promise.all(links.map(async link => {
     const path = link.relList.contains('stylesheet') && localStylesheet(page.path, link.getAttribute('href'));
     if (!path) return;
-    if (!styles.has(path)) styles.set(path, readStylesheet(path));
-    const css = await styles.get(path);
+    const css = await resolveStylesheet(path, readLocal, [], budget);
     if (typeof css !== 'string') return;
     const style = document.createElement('style');
     style.textContent = css;
@@ -62,7 +87,7 @@ export async function makePreview(page, readStylesheet, fallbackStyles = []) {
   }));
   links.forEach(link => link.remove());
   if (!linkedStyles) {
-    const contents = await Promise.all(fallbackStyles.slice(0, 12).map(readStylesheet));
+    const contents = await Promise.all(fallbackStyles.slice(0, 12).map(path => resolveStylesheet(path, readLocal, [], budget)));
     const style = document.createElement('style');
     style.textContent = contents.filter(content => typeof content === 'string').join('\n');
     if (style.textContent) template.content.prepend(style);

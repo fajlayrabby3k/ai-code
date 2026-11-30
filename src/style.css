@@ -240,15 +240,16 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
 .source-image img { display: block; max-width: 100%; max-height: 160px; width: auto; border-radius: 8px; }
 .original-image { display: inline-block; margin-right: .6rem; }
 
-.project-tools {
-  margin: .85rem;
-  padding: .7rem;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--paper);
-  display: grid;
-  gap: .5rem;
-}
-.project-tools button, .preview-entry { font-size: .83rem; }
-.project-tools-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
-.project-preview { display: grid; gap: .5rem; min-width: 0; }
+.project-tools { padding: .85rem; display: grid; gap: .65rem; }
+.preview-entry { font-size: .83rem; }
+.project-preview { min-width: 0; }
+.project-preview .preview-frame { height: clamp(320px, 65vh, 800px); }
+.code-toolbar { display: flex; justify-content: flex-end; margin-bottom: .7rem; }
+.code-toolbar button { font-size: .83rem; }
+.project-code { display: grid; gap: .5rem; }
+.project-code > .file-card { margin: 0; }
+.code-file { margin: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); min-width: 0; }
+.code-file > summary { display: list-item; padding: .7rem .8rem; overflow-wrap: anywhere; }
+.code-file > summary span { margin-inline-start: .65rem; }
+.code-file-content { padding: 0 .8rem .8rem; }
+.code-file-content > pre { max-height: none; }
