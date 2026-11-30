@@ -1,3 +1,4 @@
+import {loadProjectContext} from '../../lib/project-context.js';
 import {reserveCodingRequest} from '../../lib/coding-quota.js';
 import {generateProposal, validPath} from '../../lib/generation.js';
 import {sanitizeSources, searchImages} from '../../lib/web-search.js';
@@ -211,12 +212,11 @@ export async function onRequest({request, env, params, waitUntil}) {
           db('SELECT role,body FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 2', id),
           db('SELECT path,object_key,version FROM files WHERE project_id=? ORDER BY path', id)
         ]);
-        const chosen = files.results.find(file => file.path === selectedPath);
-        const object = chosen && await env.FILES.get(chosen.object_key);
-        const content = object && await object.text();
-        const selectedFile = typeof content === 'string' && content.length <= 2100
-          ? {path: chosen.path, content} : null;
-        const [guidance, search, knowledge] = await Promise.all([
+        const [projectFiles, guidance, search, knowledge] = await Promise.all([
+          loadProjectContext(files.results, selectedPath, prompt, async file => {
+            const object = await env.FILES.get(file.object_key);
+            return object && object.size <= 16_000 ? object.text() : null;
+          }),
           researchOnly ? [] : sharedGuidance(db, env.FILES, prompt),
           webSearch ? researchOnline(prompt, env.BRAVE_SEARCH_API_KEY, fetch, globalThis.caches?.default, url.origin) : null,
           documentationMemory(db, prompt, selectedPath ?? '', {now: now()}).catch(error => {
@@ -233,13 +233,13 @@ export async function onRequest({request, env, params, waitUntil}) {
         requireValid(!webSearch || evidence.length, 502, 'Web search found no usable results. Try a shorter or more specific query.');
         try {
           const result = await generateProposal(env.AI, {
-            prompt, selectedFile, researchOnly,
+            prompt, selectedPath, projectFiles, researchOnly,
             ...(evidence.length && {webResults: evidence.map((source, index) => ({number: index + 1, ...source}))}),
             existingPaths: files.results.map(file => file.path),
             history: history.results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 200)})),
             guidance: guidance.map(item => ({...item, body: item.body.slice(0, 300), reference: item.reference.slice(0, 240)}))
           });
-          return json({...result, files: researchOnly ? [] : result.files, selectedVersion: selectedFile ? chosen.version : null,
+          return json({...result, files: researchOnly ? [] : result.files,
             sources: sanitizeSources(evidence), searchProvider: search?.provider});
         } catch (error) {
           if (search) return json({answer: /\p{Script=Bengali}/u.test(prompt)

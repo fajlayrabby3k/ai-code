@@ -15,7 +15,7 @@ test('screenshot prompt proposes a complete HTML file without inference', () => 
   assert.equal(quickStart(prompt + ' with a Python backend', [], null), null);
 });
 
-const context = {prompt: 'একটি ছোট পাইথন প্রোগ্রাম লেখো', existingPaths: ['existing.py'], selectedFile: null};
+const context = {prompt: 'একটি ছোট পাইথন প্রোগ্রাম লেখো', existingPaths: ['existing.py'], projectFiles: []};
 
 test('Cloud AI proposes complete files and protects unselected project files', async () => {
   const ai = {async run(model, request) {
@@ -27,8 +27,29 @@ test('Cloud AI proposes complete files and protects unselected project files', a
     ]})};
   }};
   assert.deepEqual(await generateProposal(ai, context), {
-    answer: 'কোড তৈরি করেছি।', files: [{path: 'hello.py', content: 'print(1)'}]
+    answer: 'কোড তৈরি করেছি।', files: [{path: 'hello.py', content: 'print(1)'}], skippedFiles: 1
   });
+});
+
+test('model can propose coordinated edits and the server attaches the versions it read', async () => {
+  const projectFiles = [
+    {path: 'index.html', content: '<h1>Before</h1>', version: 'html-v1'},
+    {path: 'styles/site.css', content: 'h1 { color: red }', version: 'css-v1'}
+  ];
+  const edits = [
+    {path: 'index.html', content: '<link rel="stylesheet" href="styles/site.css"><h1>After</h1>'},
+    {path: 'styles/site.css', content: 'h1 { color: blue }'}
+  ];
+  const ai = {async run(model, request) {
+    const input = JSON.parse(request.messages[1].content);
+    assert.deepEqual(input.projectFiles, projectFiles.map(({path, content}) => ({path, content})));
+    return {response: {answer: 'Updated the page and styles.', files: edits}};
+  }};
+  const result = await generateProposal(ai, {prompt: 'Update the page and styles', projectFiles,
+    existingPaths: projectFiles.map(file => file.path)});
+  assert.deepEqual(result.files, edits.map((file, index) => ({
+    ...file, baseVersion: projectFiles[index].version, before: projectFiles[index].content
+  })));
 });
 
 test('Cloud AI rejects malformed, truncated, and unsafe file proposals', async () => {

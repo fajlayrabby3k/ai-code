@@ -195,7 +195,7 @@ async function runPrompt(prompt, mode) {
   try {
     const project = state.project;
     const selectedFile = state.file;
-    const paths = project.files.map(file => file.path);
+    const paths = [...project.files, ...state.proposals].map(file => file.path);
     let result = webSearch ? null : quickStart(prompt, paths, selectedFile);
     if (!result) {
       const controller = new AbortController();
@@ -213,19 +213,20 @@ async function runPrompt(prompt, mode) {
     }
     const proposals = (researchOnly ? [] : result.files).map(file => {
       const existing = project.files.find(item => item.path === file.path);
-      if (existing && (selectedFile?.path !== file.path || result.selectedVersion !== selectedFile.version)) return null;
-      return {...file, baseVersion: existing ? selectedFile.version : null, before: existing ? selectedFile.content : null};
+      if (existing && (file.baseVersion !== existing.version || typeof file.before !== 'string')) return null;
+      if (!existing && file.baseVersion) return null;
+      return {...file, baseVersion: existing?.version ?? null, before: existing ? file.before : null};
     }).filter(Boolean);
-    const skipped = !researchOnly && proposals.length < result.files.length
-      ? '\n\nSome existing files were skipped. Open the file before requesting an edit. For large files, edit the code directly.' : '';
-    const noFiles = proposals.length || webSearch ? '' : '\n\nNo files were proposed for review.';
+    const skipped = !researchOnly && (result.skippedFiles || proposals.length < result.files.length)
+      ? '\n\nSome edits could not be proposed because the files changed or their full code was unavailable. Open or name the files and try a smaller change.' : '';
+    const noFiles = proposals.length || researchOnly ? '' : '\n\nNo files were proposed for review.';
     const answer = (result.answer || (proposals.length ? 'Review the proposed files.' : '')) + skipped + noFiles;
     const sources = result.sources ?? [];
     await api(projectPath() + '/turns', 'POST', {prompt, answer, sources});
     project.messages.push({role: 'user', body: prompt}, {role: 'assistant', body: answer, sources});
     state.draft = '';
     if (!researchOnly) {
-      state.proposals = proposals;
+      state.proposals = [...collectProjectFiles(state.proposals, proposals).values()];
       if (proposals.some(file => /\.(?:html?|css)$/i.test(file.path))) state.projectView = 'preview';
     }
   } catch (error) {
