@@ -2,6 +2,7 @@ import {generateProposal, validPath} from '../../lib/generation.js';
 import {sanitizeSources, searchImages} from '../../lib/web-search.js';
 import {imageSearchQuery} from '../../lib/image-query.js';
 import {researchOnline} from '../../lib/online-research.js';
+import {documentationMemory, warmDocumentationMemory} from '../../lib/documentation-memory.js';
 
 const encoder = new TextEncoder();
 const MAX_FILE = 96 * 1024;
@@ -140,6 +141,7 @@ export async function onRequest({request, env, params, waitUntil}) {
         db('DELETE FROM sessions WHERE expires<=? OR hash=?', now(), session ? await hash(session) : ''),
         db('INSERT INTO sessions VALUES (?, ?, ?)', await hash(raw), user.id, now() + WEEK)
       ]);
+      if (user.role === 'admin') waitUntil(warmDocumentationMemory(db, now()));
       return json({email: user.email, role: user.role}, 200, {'Set-Cookie': sessionCookie(raw, WEEK, url)});
     }
 
@@ -148,7 +150,10 @@ export async function onRequest({request, env, params, waitUntil}) {
       JOIN users ON users.id=sessions.user_id WHERE sessions.hash=? AND expires>?`, sessionHash, now()).first();
     requireValid(user, 401, 'Log in to continue.');
     if (section === 'auth' && parts.length === 2) {
-      if (id === 'me' && method === 'GET') return json({email: user.email, role: user.role});
+      if (id === 'me' && method === 'GET') {
+        if (user.role === 'admin') waitUntil(warmDocumentationMemory(db, now()));
+        return json({email: user.email, role: user.role});
+      }
       if (id === 'logout' && method === 'POST') {
         await db('DELETE FROM sessions WHERE hash=?', sessionHash).run();
         return json({}, 200, {'Set-Cookie': sessionCookie('', 0, url)});
@@ -214,26 +219,36 @@ export async function onRequest({request, env, params, waitUntil}) {
         const content = object && await object.text();
         const selectedFile = typeof content === 'string' && content.length <= 2100
           ? {path: chosen.path, content} : null;
-        const [guidance, search] = await Promise.all([
+        const [guidance, search, knowledge] = await Promise.all([
           researchOnly ? [] : sharedGuidance(db, env.FILES, prompt),
-          webSearch ? researchOnline(prompt, env.BRAVE_SEARCH_API_KEY, fetch, globalThis.caches?.default, url.origin) : null
+          webSearch ? researchOnline(prompt, env.BRAVE_SEARCH_API_KEY, fetch, globalThis.caches?.default, url.origin) : null,
+          documentationMemory(db, prompt, selectedPath ?? '', {now: now()}).catch(error => {
+            console.error('Could not load documentation memory', error);
+            return [];
+          })
         ]);
-        requireValid(!webSearch || search.sources.length, 502, 'Web search found no usable results. Try a shorter or more specific query.');
+        const combined = new Map();
+        for (const source of [...knowledge, ...(search?.sources ?? [])]) {
+          const saved = combined.get(source.url);
+          if (!saved || source.excerpt?.length > saved.excerpt?.length) combined.set(source.url, source);
+        }
+        const evidence = [...combined.values()].slice(0, 5);
+        requireValid(!webSearch || evidence.length, 502, 'Web search found no usable results. Try a shorter or more specific query.');
         try {
           const result = await generateProposal(env.AI, {
             prompt, selectedFile, researchOnly,
-            ...(search && {webResults: search.sources.map((source, index) => ({number: index + 1, ...source}))}),
+            ...(evidence.length && {webResults: evidence.map((source, index) => ({number: index + 1, ...source}))}),
             existingPaths: files.results.map(file => file.path),
             history: history.results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 200)})),
             guidance: guidance.map(item => ({...item, body: item.body.slice(0, 300), reference: item.reference.slice(0, 240)}))
           });
           return json({...result, files: researchOnly ? [] : result.files, selectedVersion: selectedFile ? chosen.version : null,
-            sources: sanitizeSources(search?.sources), searchProvider: search?.provider});
+            sources: sanitizeSources(evidence), searchProvider: search?.provider});
         } catch (error) {
           if (search) return json({answer: /\p{Script=Bengali}/u.test(prompt)
             ? 'সার্চে এই সূত্রগুলো পাওয়া গেছে। এবার AI সেগুলোর সারাংশ দিতে পারেনি।'
             : 'Search found these sources. The AI could not summarize them this time.',
-            files: [], sources: sanitizeSources(search.sources), searchProvider: search.provider});
+            files: [], sources: sanitizeSources(evidence), searchProvider: search.provider});
           const status = error?.status === 429 ? 429 : 502;
           return json({error: status === 429 ? 'Cloud AI capacity is temporarily limited.' :
             'Cloud AI could not return a usable response. Try a smaller request.'}, status);

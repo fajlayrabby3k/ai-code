@@ -241,3 +241,15 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
 .source-image { display: block; width: fit-content; max-width: 100%; margin-top: .35rem; }
 .source-image img { display: block; max-width: 100%; max-height: 160px; width: auto; border-radius: 8px; }
 .original-image { display: inline-block; margin-right: .6rem; }
+
+.project-tools {
+  margin: .85rem;
+  padding: .7rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--paper);
+  display: grid;
+  gap: .5rem;
+}
+.project-tools button, .preview-entry { font-size: .83rem; }
+.project-preview { min-width: 0; }

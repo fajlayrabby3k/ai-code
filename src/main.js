@@ -1,6 +1,7 @@
 import './style.css';
 import {imageSearchQuery} from '../lib/image-query.js';
 import {requestsOnlineResearch} from '../lib/online-research.js';
+import {collectProjectFiles, projectArchive} from '../lib/project-files.js';
 import {directFileName, fetchSourceFile, saveDownload, searchReport} from './source-download.js';
 import {quickStart} from './quick-start.js';
 import {canPreview, makePreview} from './preview.js';
@@ -292,9 +293,66 @@ async function saveProposal(proposal) {
   render();
   flash('File saved.');
 }
+function projectTools() {
+  const project = state.project;
+  const files = collectProjectFiles(project.files, state.proposals);
+  if (!files.size) return null;
+  const html = [...files.keys()].filter(canPreview).sort((a, b) =>
+    Number(b.toLowerCase() === 'index.html') - Number(a.toLowerCase() === 'index.html') || a.localeCompare(b));
+  async function readFile(path) {
+    const file = files.get(path);
+    if (!file) return null;
+    if (typeof file.content === 'string') return file.content;
+    return (await api('projects/' + project.id + '/files?path=' + encodeURIComponent(path))).content;
+  }
+  const view = el('div', {class: 'project-preview', hidden: true});
+  let renderId = 0;
+  async function showPreview(path) {
+    const id = ++renderId;
+    view.replaceChildren(note('Preparing project preview…'));
+    try {
+      const content = await readFile(path);
+      const source = await makePreview({path, content}, readFile);
+      if (id !== renderId) return;
+      view.replaceChildren(el('iframe', {class: 'preview-frame', title: 'Project preview: ' + path,
+        referrerPolicy: 'no-referrer', sandbox: '', srcdoc: source}));
+    } catch {
+      if (id === renderId) view.replaceChildren(note('Could not open the project preview.'));
+    }
+  }
+  const page = el('select', {class: 'preview-entry', 'aria-label': 'Preview page', hidden: true,
+    onchange: event => showPreview(event.currentTarget.value)}, html.map(path => el('option', {value: path}, path)));
+  const previewButton = html.length ? button('Project Preview', () => {
+    view.hidden = !view.hidden;
+    page.hidden = view.hidden || html.length < 2;
+    previewButton.setAttribute('aria-expanded', String(!view.hidden));
+    if (!view.hidden) return showPreview(page.value);
+  }) : null;
+  previewButton?.setAttribute('aria-expanded', 'false');
+  let downloading = false;
+  const zip = button('Download ZIP', async () => {
+    if (downloading) return;
+    downloading = true;
+    zip.disabled = true;
+    try {
+      const archive = await projectArchive(files, readFile);
+      const name = project.name.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '');
+      saveDownload(new Blob([archive], {type: 'application/zip'}), (name || 'kodoghor-project') + '.zip');
+    } finally {
+      downloading = false;
+      zip.disabled = false;
+    }
+  });
+  return el('section', {class: 'project-tools', 'aria-label': 'Project files'},
+    el('div', {class: 'actions'}, previewButton, zip), page,
+    state.proposals.length > 0 && note('Preview and ZIP include pending changes.'),
+    view);
+}
+
 function inspector() {
   return el('aside', {class: 'inspector'}, el('div', {class: 'section-title'}, el('h2', {}, 'File Review'),
       button(state.manual ? 'Close' : 'Add Code', () => { state.manual = !state.manual; render(); }, '', state.busy)),
+    projectTools(),
     state.manual && el('div', {class: 'file-card'}, form(data => {
       const path = data.get('path');
       const content = data.get('content');
@@ -324,6 +382,8 @@ function inspector() {
       ], true),
       el('div', {class: 'actions'},
         button('Approve and Save', eventlessSave(proposal), 'primary', state.busy),
+        button('Download', () => saveDownload(new Blob([proposal.content], {type: 'text/plain;charset=utf-8'}),
+          proposal.path.split('/').at(-1))),
         button('Discard', () => { state.proposals = state.proposals.filter(file => file !== proposal); render(); }, '', state.busy)))),
     state.file && el('article', {class: 'file-card'}, el('div', {class: 'file-heading'},
       el('strong', {}, state.file.path), el('span', {}, 'Saved file')),
