@@ -237,3 +237,7 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
 .message-sources li { margin-bottom: .4rem; font-size: .84rem; }
 .message-sources a { color: var(--brand); text-underline-offset: .15em; overflow-wrap: anywhere; }
 .message-sources span { display: block; margin-top: .15rem; color: var(--muted); }
+
+.source-image { display: block; width: fit-content; max-width: 100%; margin-top: .35rem; }
+.source-image img { display: block; max-width: 100%; max-height: 160px; width: auto; border-radius: 8px; }
+.original-image { display: inline-block; margin-right: .6rem; }

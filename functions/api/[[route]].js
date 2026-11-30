@@ -1,5 +1,6 @@
 import {generateProposal, validPath} from '../../lib/generation.js';
-import {sanitizeSources, searchWeb} from '../../lib/web-search.js';
+import {sanitizeSources, searchImages, searchWeb} from '../../lib/web-search.js';
+import {imageSearchQuery} from '../../lib/image-query.js';
 
 const encoder = new TextEncoder();
 const MAX_FILE = 96 * 1024;
@@ -188,6 +189,20 @@ export async function onRequest({request, env, params, waitUntil}) {
         requireValid(slot, 429, 'The daily coding limit was reached. Try again tomorrow or use a starter page.');
         if (slot.requests === 1) {
           waitUntil(db('DELETE FROM ai_usage WHERE day<?', day - 7).run().catch(() => {}));
+        }
+        const images = researchOnly && imageSearchQuery(prompt);
+        if (images) {
+          const {sources, fetched} = await searchImages(images.query);
+          const bengali = /\p{Script=Bengali}/u.test(prompt);
+          const answer = !fetched
+            ? (bengali ? 'অ্যাপে ছবি আনা যায়নি। নিচের লিংক খুলে ছবি খুঁজতে পারবেন।'
+              : 'Image results could not be loaded. Open the link below to search for images.')
+            : images.example
+              ? (bengali ? 'বিষয় উল্লেখ করা হয়নি, তাই প্রকৃতির কিছু নমুনা ছবি দিলাম।'
+                : 'Here are sample nature images. Include a subject to narrow your search.')
+              : (bengali ? 'পাওয়া ছবিগুলো নিচে দিলাম। ব্যবহারের শর্ত দেখতে উৎস খুলুন।'
+                : 'Here are the matching images. Open the source for licensing details.');
+          return json({answer, files: [], sources});
         }
         const [history, files] = researchOnly ? [{results: []}, {results: []}] : await env.DB.batch([
           db('SELECT role,body FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 2', id),

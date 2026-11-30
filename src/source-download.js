@@ -45,7 +45,7 @@ export async function fetchSourceFile(address, fetcher = fetch) {
 
 export function searchReport(answer, sources) {
   return [answer, 'Sources', ...sources.map((source, index) =>
-    [`${index + 1}. ${source.title}`, source.url, source.snippet].filter(Boolean).join('\n'))].join('\n\n') + '\n';
+    [`${index + 1}. ${source.title}`, source.url, source.downloadUrl, source.snippet].filter(Boolean).join('\n'))].join('\n\n') + '\n';
 }
 
 export function saveDownload(blob, name) {

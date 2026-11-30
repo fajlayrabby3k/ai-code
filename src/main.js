@@ -1,4 +1,5 @@
 import './style.css';
+import {imageSearchQuery} from '../lib/image-query.js';
 import {directFileName, fetchSourceFile, saveDownload, searchReport} from './source-download.js';
 import {quickStart} from './quick-start.js';
 import {canPreview, makePreview} from './preview.js';
@@ -177,7 +178,7 @@ function modelStatus() {
     state.interrupt && button('Stop waiting', state.interrupt, '', state.stopping));
 }
 async function runPrompt(prompt, mode) {
-  const researchOnly = mode === 'search';
+  const researchOnly = mode === 'search' || Boolean(imageSearchQuery(prompt));
   const webSearch = researchOnly || mode === 'code-web';
   if (state.busy) return;
   prompt = prompt.trim();
@@ -344,12 +345,16 @@ function messageSources(message) {
         saveDownload(new Blob([report], {type: 'text/plain;charset=utf-8'}), 'kodoghor-search.txt');
       })),
     el('ol', {}, message.sources.map(source => {
-      const fileName = directFileName(source.url);
+      const fileUrl = source.downloadUrl || source.url;
+      const fileName = directFileName(fileUrl);
       return el('li', {},
         el('a', {href: source.url, target: '_blank', rel: 'noopener noreferrer'}, source.title),
+        source.thumbnail && el('a', {class: 'source-image', href: source.url, target: '_blank', rel: 'noopener noreferrer'},
+          el('img', {src: source.thumbnail, alt: source.title, loading: 'lazy', referrerPolicy: 'no-referrer'})),
         source.snippet && el('span', {}, source.snippet),
+        source.downloadUrl && el('a', {class: 'original-image', href: source.downloadUrl, target: '_blank', rel: 'noopener noreferrer'}, 'Open original'),
         fileName && button('Download file', async () => {
-          saveDownload(await fetchSourceFile(source.url), fileName);
+          saveDownload(await fetchSourceFile(fileUrl), fileName);
         }, 'plain'));
     })));
 }
@@ -373,7 +378,7 @@ function studio() {
         }, '', state.busy)))),
       state.project.messages.map(message => el('article', {class: 'message ' + message.role},
         el('strong', {}, message.role === 'user' ? 'You' : 'Kodoghor'), el('p', {}, message.body),
-        message.sources?.length && messageSources(message))))),
+        Boolean(message.sources?.length) && messageSources(message))))),
     el('footer', {class: 'chat-footer'}, form(async data => runPrompt(data.get('prompt'), data.get('mode')),
       el('div', {class: 'composer'},
         state.file && el('div', {class: 'actions'}, el('span', {class: 'chip'}, state.file.path),
