@@ -173,7 +173,7 @@ function sidebar() {
 function modelStatus() {
   const progress = el('progress', {max: 1, value: state.progress?.progress ?? 0});
   const label = el('span', {id: 'model-label'}, state.progress?.text ||
-    (navigator.gpu ? 'Ready to start' : 'WebGPU is unavailable in this browser'));
+    (navigator.gpu && !state.gpuUnavailable ? 'Ready to start' : 'WebGPU unavailable · starter pages available'));
   return el('div', {class: 'model-status'}, el('span', {class: 'dot'}), el('div', {},
     el('strong', {}, 'Browser model'), label,
     el('div', {id: 'model-progress', hidden: !state.busy || state.progress?.progress == null}, progress)),
@@ -196,10 +196,6 @@ async function runPrompt(prompt) {
       state.progress = {text: 'Preparing model…'};
       render();
     }
-    await api(projectPath() + '/messages', 'POST', {role: 'user', body: prompt});
-    project.messages.push({role: 'user', body: prompt});
-    state.draft = '';
-    render();
     let result = starter;
     if (!result) {
       const {loadModel, generate} = await import('./model.js');
@@ -251,11 +247,13 @@ async function runPrompt(prompt) {
       ? '\n\nSome existing files were skipped. Open the file before requesting an edit. For large files, edit the code directly.' : '';
     const noFiles = proposals.length ? '' : '\n\nNo files were proposed for review.';
     const answer = (result.answer || (proposals.length ? 'Review the proposed files.' : '')) + skipped + noFiles;
-    await api(projectPath() + '/messages', 'POST', {role: 'assistant', body: answer});
-    project.messages.push({role: 'assistant', body: answer});
+    await api(projectPath() + '/turns', 'POST', {prompt, answer});
+    project.messages.push({role: 'user', body: prompt}, {role: 'assistant', body: answer});
+    state.draft = '';
     state.proposals = proposals;
   } catch (error) {
     state.draft = prompt;
+    if (error.name === 'WebGPUUnavailable') state.gpuUnavailable = true;
     if (state.progress?.text !== 'Ready') state.progress = null;
     throw error;
   } finally {
@@ -376,7 +374,7 @@ function studio() {
   if (!state.project) return el('section', {class: 'welcome no-project'},
     el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '⌘'), el('h1', {}, 'Create your first project'),
     note('Enter a project name in the sidebar.'));
-  const examples = ['Create a simple HTML landing page', 'Write a Python function that counts words', 'Create a calculator in three files'];
+  const examples = ['Create a simple HTML landing page', 'Create a sales page for a demo product', 'Write a Python function that counts words'];
   return el('div', {class: 'studio'}, el('main', {class: 'chat'},
     el('div', {class: 'section-title'}, el('h2', {}, state.project.name)),
     el('div', {class: 'conversation', role: 'log', 'aria-label': 'Project conversation'}, el('div', {class: 'thread'},

@@ -111,6 +111,13 @@ test('Pages Functions with local D1 and R2', {timeout: 90000}, async t => {
     assert.equal(attachment.raw, content);
     assert.match(attachment.headers.get('Content-Disposition'), /^attachment/);
     assert.equal((await admin(base, 200)).messages.length, 1);
+    await friend(base + '/turns', 404, 'POST', {prompt: 'Prompt', answer: 'Answer'});
+    await admin(base + '/turns', 400, 'POST', {prompt: 'Unfinished'});
+    assert.equal((await admin(base, 200)).messages.length, 1);
+    await admin(base + '/turns', 201, 'POST', {prompt: 'Prompt', answer: 'Answer'});
+    assert.deepEqual((await admin(base, 200)).messages.slice(-2), [
+      {role: 'user', body: 'Prompt'}, {role: 'assistant', body: 'Answer'}
+    ]);
     assert.deepEqual(await friend('projects', 200), []);
     await friend(base, 404);
     await friend(lookup, 404);

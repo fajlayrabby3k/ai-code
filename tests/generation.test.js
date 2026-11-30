@@ -46,3 +46,13 @@ test('Bengali landing page request and its English suggestion return complete lo
   assert.doesNotMatch(english.files[0].content, /[\p{Script=Bengali}]/u);
   assert.equal(quickStart(bangla + ' এবং পেমেন্ট যোগ করো', [], null), null);
 });
+
+test('demo product sales page works with Bengali and English prompts without a model', () => {
+  const prompt = 'আমাকে একটা ডেমো প্রডাক্ট এর সেলস পেজ তৈরী করে দাও';
+  const result = quickStart(prompt, [], null);
+  assert.equal(result.files[0].path, 'index.html');
+  assert.match(result.files[0].content, /<h1>কাজের টেবিলে আরামদায়ক আলো<\/h1>/);
+  assert.match(result.files[0].content, /৳২,৪৯০/);
+  assert.equal(quickStart('Create a sales page for a demo product', ['index.html'], null).files[0].path, 'sales-page.html');
+  assert.equal(quickStart(prompt + ' এবং পেমেন্ট যোগ করো', [], null), null);
+});

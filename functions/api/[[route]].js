@@ -158,6 +158,14 @@ export async function onRequest({request, env, params, waitUntil}) {
         ]);
         return json({...project, files: files.results, messages: messages.results});
       }
+      if (resource === 'turns' && parts.length === 3 && method === 'POST') {
+        const {prompt, answer} = await body(request);
+        requireValid(text(prompt, 12_000) && prompt.trim() && text(answer, 30_000) && answer.trim(),
+          400, 'A prompt and answer are required.');
+        await db(`INSERT INTO messages(project_id,role,body)
+          VALUES (?, 'user', ?), (?, 'assistant', ?)`, id, prompt, id, answer).run();
+        return json({}, 201);
+      }
       if (resource === 'messages' && parts.length === 3 && method === 'POST') {
         const {role, body: message} = await body(request);
         requireValid(['user','assistant'].includes(role) && text(message, 30_000) && message.trim(), 400, 'Invalid message.');

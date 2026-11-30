@@ -18,7 +18,11 @@ files array for an explanation or refusal. Keep tasks and changes small enough t
 export async function loadModel(onProgress) {
   if (engine) return engine;
   const adapter = await navigator.gpu?.requestAdapter();
-  if (!adapter) throw new Error('WebGPU is unavailable. Try a browser and device that support WebGPU.');
+  if (!adapter) {
+    const error = new Error('Custom AI generation needs WebGPU. Starter pages are available on this device.');
+    error.name = 'WebGPUUnavailable';
+    throw error;
+  }
   worker = new Worker(new URL('./model-worker.js', import.meta.url), {type: 'module'});
   try {
     engine = await CreateWebWorkerMLCEngine(worker, MODEL, {initProgressCallback: onProgress});

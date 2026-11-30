@@ -2,6 +2,62 @@ const helloPage = /^(?:(?:amake\s+)?(?:a\s+)?hello world(?:\s+html)?\s+(?:page|�
 
 const landingPage = /^(?:(?:create|build|make) (?:me )?(?:a )?(?:(?:simple|basic) )?(?:html )?landing page|(?:আমাকে )?(?:একটি |একটা )?(?:সাধারণ )?(?:html )?ল্যান্ডিং[ -]?পেজ (?:বানাও|বানিয়ে দাও|তৈরি করো|তৈরি করে দাও))[.!?।]?$/iu;
 
+const salesPage = /^(?:(?:create|make|build) (?:me )?(?:a )?(?:(?:demo|sample) product sales page|sales page for (?:a )?(?:demo|sample) product)|(?:আমাকে )?(?:একটা |একটি )?ডেমো (?:প্রোডাক্ট|প্রডাক্ট|পণ্য)(?: ?এর|ের)? (?:সেলস|বিক্রয়) পেজ (?:তৈরি|তৈরী) (?:করে দাও|করো))[.!?।]?$/iu;
+
+function salesDocument(bengali) {
+  const copy = bengali ? {
+    name: 'লুমা ডেস্ক ল্যাম্প', label: 'ডেমো পণ্য', title: 'কাজের টেবিলে আরামদায়ক আলো',
+    description: 'পড়া, কাজ আর রাতের নোট লেখার জন্য নরম আলো। লুমার ছোট নকশা যেকোনো টেবিলে মানিয়ে যায়।',
+    price: '৳২,৪৯০', button: 'পণ্যের বিবরণ', features: 'এক নজরে',
+    items: ['আলোর তিনটি মাত্রা', 'সহজে ঘোরানো যায়', 'USB-C দিয়ে চার্জ'],
+    sample: 'এটি একটি নমুনা পেজ। এখানে অর্ডার নেওয়া হয় না।'
+  } : {
+    name: 'Luma Desk Lamp', label: 'Demo product', title: 'A softer light for your desk',
+    description: 'Soft light for reading, working, and late-night notes. Luma fits on even a small desk.',
+    price: '$29', button: 'Product details', features: 'At a glance',
+    items: ['Three brightness levels', 'Adjustable angle', 'USB-C charging'],
+    sample: 'This is a sample page. Orders are unavailable.'
+  };
+  return `<!doctype html>
+<html lang="${bengali ? 'bn' : 'en'}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${copy.name}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #f8f3eb; color: #29221e; }
+    header, main, footer { max-width: 64rem; margin: auto; padding: 1.25rem; }
+    .hero { padding: clamp(1.5rem, 5vw, 4rem); border-radius: 1.25rem; background: #362a26; color: #fff6ea; }
+    h1 { font-size: clamp(2rem, 6vw, 4rem); line-height: 1.12; }
+    p { line-height: 1.6; max-width: 42ch; }
+    .price { display: block; margin: 1rem 0; font-size: 1.5rem; }
+    .button { display: inline-block; padding: .75rem 1rem; border-radius: .55rem; background: #ffca91; color: #29221e; font-weight: bold; }
+    ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; padding: 0; list-style: none; }
+    li { padding: 1rem; border: 1px solid #e3d4c4; border-radius: .7rem; background: #fffaf4; }
+  </style>
+</head>
+<body>
+  <header><strong>${copy.name}</strong></header>
+  <main>
+    <section class="hero">
+      <p>${copy.label}</p>
+      <h1>${copy.title}</h1>
+      <p>${copy.description}</p>
+      <strong class="price">${copy.price}</strong>
+      <a class="button" href="#details">${copy.button}</a>
+    </section>
+    <section id="details">
+      <h2>${copy.features}</h2>
+      <ul>${copy.items.map(item => `<li>${item}</li>`).join('')}</ul>
+    </section>
+  </main>
+  <footer>${copy.sample}</footer>
+</body>
+</html>
+`;
+}
+
 const helloDocument = `<!doctype html>
 <html lang="en">
 <head>
@@ -74,10 +130,11 @@ const englishLandingCopy = {
 export function quickStart(prompt, paths, selectedFile) {
   if (selectedFile) return null;
   const normalized = prompt.trim().replace(/\s+/g, ' ');
+  const sales = salesPage.test(normalized);
   const landing = landingPage.test(normalized);
-  if (!landing && !helloPage.test(normalized)) return null;
+  if (!sales && !landing && !helloPage.test(normalized)) return null;
   const bengali = /[\p{Script=Bengali}]|\b(?:amake|kore dao)\b/iu.test(prompt);
-  let content = landing ? landingDocument : helloDocument;
+  let content = sales ? salesDocument(bengali) : landing ? landingDocument : helloDocument;
   if (landing && !bengali) {
     content = content.replace('lang="bn"', 'lang="en"');
     for (const [source, translated] of Object.entries(englishLandingCopy)) {
@@ -85,7 +142,7 @@ export function quickStart(prompt, paths, selectedFile) {
     }
   }
   const existing = new Set(paths);
-  const slug = landing ? 'landing-page' : 'hello-world';
+  const slug = sales ? 'sales-page' : landing ? 'landing-page' : 'hello-world';
   let name = 'index.html';
   if (existing.has(name)) name = slug + '.html';
   for (let index = 2; existing.has(name); index++) name = `${slug}-${index}.html`;
