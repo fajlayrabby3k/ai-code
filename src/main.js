@@ -4,7 +4,7 @@ import {canPreview, makePreview} from './preview.js';
 
 const root = document.querySelector('#app');
 const themeKey = 'kodoghor-theme';
-const themeColors = {light: '#f7f8f4', dark: '#141a16'};
+const themeColors = {light: '#f5f6f3', dark: '#141a16'};
 let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 try {
   const saved = localStorage.getItem(themeKey);
@@ -136,26 +136,39 @@ async function openProject(id) {
 }
 function sidebar() {
   return el('aside', {class: 'sidebar'},
-    el('div', {class: 'side-title'}, el('h2', {}, 'Projects'), el('span', {}, state.projects.length)),
+    el('div', {class: 'side-title'}, el('h2', {}, 'Projects')),
     form(async data => {
       const project = await api('projects', 'POST', {name: data.get('name')});
       state.projects.unshift(project);
       state.page = 'studio';
       await openProject(project.id);
-    }, el('div', {class: 'inline'}, el('input', {name: 'name', placeholder: 'New project name', required: true,
+    }, el('div', {class: 'inline'}, el('input', {name: 'name', placeholder: 'New project…', required: true,
       maxLength: 50, disabled: state.busy, 'aria-label': 'New project name'}),
     el('button', {type: 'submit', title: 'Create project', 'aria-label': 'Create project', disabled: state.busy}, '+'))),
-    el('nav', {'aria-label': 'Projects'}, state.projects.map(project => button('▱  ' + project.name, async () => {
-      state.page = 'studio';
-      await openProject(project.id);
-    }, project.id === state.project?.id ? 'nav active' : 'nav', state.busy))),
+    el('nav', {'aria-label': 'Projects'}, state.projects.map(project => {
+      const active = project.id === state.project?.id && state.page === 'studio';
+      const item = button(project.name, async () => {
+        state.page = 'studio';
+        await openProject(project.id);
+      }, active ? 'nav project-link active' : 'nav project-link', state.busy);
+      if (active) item.setAttribute('aria-current', 'true');
+      return item;
+    })),
     state.project && state.page === 'studio' && el('div', {class: 'files'},
-      el('div', {class: 'side-title'}, el('h2', {}, 'Files'), el('span', {}, state.project.files.length)),
+      el('div', {class: 'side-title'}, el('h2', {}, 'Files')),
       state.project.files.length === 0 && note('Saved files will appear here.'),
-      state.project.files.map(file => button('◇  ' + file.path, async () => {
-        state.file = await api(filePath(file.path));
-        render();
-      }, state.file?.path === file.path ? 'nav file active' : 'nav file', state.busy))));
+      el('nav', {'aria-label': 'Files'}, state.project.files.map(file => {
+        const active = state.file?.path === file.path;
+        const item = button(file.path, async () => {
+          state.file = await api(filePath(file.path));
+          render();
+          if (matchMedia('(max-width: 740px)').matches) {
+            document.querySelector('.inspector')?.scrollIntoView({block: 'start'});
+          }
+        }, active ? 'nav file active' : 'nav file', state.busy);
+        if (active) item.setAttribute('aria-current', 'true');
+        return item;
+      }))));
 }
 function modelStatus() {
   const progress = el('progress', {max: 1, value: state.progress?.progress ?? 0});
@@ -365,8 +378,8 @@ function studio() {
     note('Enter a project name in the sidebar.'));
   const examples = ['Create a simple HTML landing page', 'Write a Python function that counts words', 'Create a calculator in three files'];
   return el('div', {class: 'studio'}, el('main', {class: 'chat'},
-    el('div', {class: 'section-title'}, el('h2', {}, state.project.name), el('span', {}, 'Studio')),
-    el('div', {class: 'conversation', 'aria-live': 'polite'},
+    el('div', {class: 'section-title'}, el('h2', {}, state.project.name)),
+    el('div', {class: 'conversation', role: 'log', 'aria-label': 'Project conversation'}, el('div', {class: 'thread'},
       state.project.messages.length === 0 && el('div', {class: 'welcome'},
         el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '✦'),
         el('h1', {}, 'What are you building?'),
@@ -377,8 +390,8 @@ function studio() {
           input.focus();
         }, '', state.busy)))),
       state.project.messages.map(message => el('article', {class: 'message ' + message.role},
-        el('strong', {}, message.role === 'user' ? 'You' : 'Kodoghor'), el('p', {}, message.body)))),
-    form(async data => runPrompt(data.get('prompt')),
+        el('strong', {}, message.role === 'user' ? 'You' : 'Kodoghor'), el('p', {}, message.body))))),
+    el('footer', {class: 'chat-footer'}, form(async data => runPrompt(data.get('prompt')),
       el('div', {class: 'composer'},
         state.file && el('div', {class: 'actions'}, el('span', {class: 'chip'}, state.file.path),
           button('Remove from context', () => { state.draft = document.querySelector('#prompt').value; state.file = null; render(); }, 'plain', state.busy)),
@@ -386,7 +399,7 @@ function studio() {
           required: true, disabled: state.busy, placeholder: 'Write a prompt in Bengali or English…', 'aria-label': 'Prompt'}),
         el('div', {class: 'compose-bottom'},
           el('small', {}, 'Code is saved after you approve it.'), submit(state.busy ? 'Working…' : 'Send ↑', state.busy)))),
-    modelStatus()), inspector());
+    modelStatus())), inspector());
 }
 async function openAdmin() {
   state.guidance = await api('admin/guidance');
@@ -462,7 +475,7 @@ function render() {
           render();
         }, '', state.busy))),
     el('div', {id: 'notice', class: 'notice', role: 'status'}),
-    state.user ? el('div', {class: 'workspace'}, sidebar(), state.page === 'admin' ? admin() : studio()) : auth());
+    state.user ? el('div', {class: state.page === 'studio' && state.project ? 'workspace studio-workspace' : 'workspace'}, sidebar(), state.page === 'admin' ? admin() : studio()) : auth());
   const conversation = document.querySelector('.conversation');
   if (conversation) conversation.scrollTop = conversation.scrollHeight;
 }
