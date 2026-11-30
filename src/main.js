@@ -1,4 +1,5 @@
 import './style.css';
+import {directFileName, fetchSourceFile, saveDownload, searchReport} from './source-download.js';
 import {quickStart} from './quick-start.js';
 import {canPreview, makePreview} from './preview.js';
 
@@ -175,7 +176,9 @@ function modelStatus() {
     el('strong', {}, 'Cloud model'), el('span', {id: 'model-label'}, state.cloudStatus || 'Ready')),
     state.interrupt && button('Stop waiting', state.interrupt, '', state.stopping));
 }
-async function runPrompt(prompt, webSearch) {
+async function runPrompt(prompt, mode) {
+  const researchOnly = mode === 'search';
+  const webSearch = researchOnly || mode === 'code-web';
   if (state.busy) return;
   prompt = prompt.trim();
   if (!prompt || prompt.length > 1100) throw new Error('Enter a prompt between 1 and 1,100 characters.');
@@ -195,16 +198,18 @@ async function runPrompt(prompt, webSearch) {
         controller.abort();
       };
       render();
-      result = await api(projectPath() + '/generate', 'POST', {prompt, selectedPath: selectedFile?.path ?? null, webSearch},
+      result = await api(projectPath() + '/generate', 'POST', {
+        prompt, selectedPath: researchOnly ? null : selectedFile?.path ?? null, webSearch, researchOnly
+      },
         controller.signal);
       state.interrupt = null;
     }
-    const proposals = result.files.map(file => {
+    const proposals = (researchOnly ? [] : result.files).map(file => {
       const existing = project.files.find(item => item.path === file.path);
       if (existing && (selectedFile?.path !== file.path || result.selectedVersion !== selectedFile.version)) return null;
       return {...file, baseVersion: existing ? selectedFile.version : null, before: existing ? selectedFile.content : null};
     }).filter(Boolean);
-    const skipped = proposals.length < result.files.length
+    const skipped = !researchOnly && proposals.length < result.files.length
       ? '\n\nSome existing files were skipped. Open the file before requesting an edit. For large files, edit the code directly.' : '';
     const noFiles = proposals.length || webSearch ? '' : '\n\nNo files were proposed for review.';
     const answer = (result.answer || (proposals.length ? 'Review the proposed files.' : '')) + skipped + noFiles;
@@ -212,7 +217,7 @@ async function runPrompt(prompt, webSearch) {
     await api(projectPath() + '/turns', 'POST', {prompt, answer, sources});
     project.messages.push({role: 'user', body: prompt}, {role: 'assistant', body: answer, sources});
     state.draft = '';
-    state.proposals = proposals;
+    if (!researchOnly) state.proposals = proposals;
   } catch (error) {
     state.draft = prompt;
     if (error.name !== 'AbortError') throw error;
@@ -331,6 +336,24 @@ function eventlessSave(proposal) {
     try { await saveProposal(proposal); } finally { proposal.saving = false; }
   };
 }
+function messageSources(message) {
+  return el('div', {class: 'message-sources'},
+    el('div', {class: 'source-heading'}, el('h3', {}, 'Sources'),
+      button('Download results', () => {
+        const report = searchReport(message.body, message.sources);
+        saveDownload(new Blob([report], {type: 'text/plain;charset=utf-8'}), 'kodoghor-search.txt');
+      })),
+    el('ol', {}, message.sources.map(source => {
+      const fileName = directFileName(source.url);
+      return el('li', {},
+        el('a', {href: source.url, target: '_blank', rel: 'noopener noreferrer'}, source.title),
+        source.snippet && el('span', {}, source.snippet),
+        fileName && button('Download file', async () => {
+          saveDownload(await fetchSourceFile(source.url), fileName);
+        }, 'plain'));
+    })));
+}
+
 function studio() {
   if (!state.project) return el('section', {class: 'welcome no-project'},
     el('div', {class: 'icon-tile', 'aria-hidden': 'true'}, '⌘'), el('h1', {}, 'Create your first project'),
@@ -350,21 +373,19 @@ function studio() {
         }, '', state.busy)))),
       state.project.messages.map(message => el('article', {class: 'message ' + message.role},
         el('strong', {}, message.role === 'user' ? 'You' : 'Kodoghor'), el('p', {}, message.body),
-        message.sources?.length && el('div', {class: 'message-sources'},
-          el('h3', {}, 'Sources'),
-          el('ol', {}, message.sources.map(source => el('li', {},
-            el('a', {href: source.url, target: '_blank', rel: 'noopener noreferrer'}, source.title),
-            source.snippet && el('span', {}, source.snippet))))))))),
-    el('footer', {class: 'chat-footer'}, form(async data => runPrompt(data.get('prompt'), data.has('webSearch')),
+        message.sources?.length && messageSources(message))))),
+    el('footer', {class: 'chat-footer'}, form(async data => runPrompt(data.get('prompt'), data.get('mode')),
       el('div', {class: 'composer'},
         state.file && el('div', {class: 'actions'}, el('span', {class: 'chip'}, state.file.path),
           button('Remove from context', () => { state.draft = document.querySelector('#prompt').value; state.file = null; render(); }, 'plain', state.busy)),
         el('textarea', {id: 'prompt', name: 'prompt', value: state.draft ?? '', rows: 3, maxLength: 1100,
           required: true, disabled: state.busy, placeholder: 'Write a prompt in Bengali or English…', 'aria-label': 'Prompt'}),
         el('div', {class: 'compose-bottom'},
-          el('label', {class: 'search-toggle', title: 'Only the prompt is sent to the search provider.'},
-            el('input', {type: 'checkbox', name: 'webSearch', checked: Boolean(state.webSearch), disabled: state.busy,
-              onchange: event => { state.webSearch = event.currentTarget.checked; }}), 'Search the web'),
+          el('select', {class: 'request-mode', name: 'mode', 'aria-label': 'Request mode', disabled: state.busy,
+            title: 'Web searches send only your prompt to the search provider.',
+            onchange: event => { state.requestMode = event.currentTarget.value; }},
+          [['code', 'Code'], ['search', 'Web search'], ['code-web', 'Code + web']].map(([value, label]) =>
+            el('option', {value, selected: (state.requestMode ?? 'code') === value}, label))),
           submit(state.busy ? 'Working…' : 'Send ↑', state.busy)))),
     modelStatus())), inspector());
 }

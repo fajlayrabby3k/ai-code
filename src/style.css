@@ -228,8 +228,9 @@ pre { white-space: pre; overflow: auto; max-height: 420px; padding: .7rem; backg
   border: 1px solid var(--line); border-radius: 7px; background: white;
 }
 
-.search-toggle { display: flex; align-items: center; gap: .35rem; color: var(--muted); font-size: .8rem; cursor: pointer; }
-.search-toggle input { width: auto; margin: 0; accent-color: var(--primary); }
+.request-mode { width: auto; padding: .42rem .6rem; font-size: .83rem; }
+.source-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .4rem; }
+.source-heading button, .message-sources li button { font-size: .76rem; padding-block: .32rem; }
 .message-sources { margin-top: .7rem; border-top: 1px solid var(--line); padding-top: .65rem; }
 .message-sources h3 { font-size: .8rem; }
 .message-sources ol { margin: .4rem 0; padding-inline-start: 1.3rem; }

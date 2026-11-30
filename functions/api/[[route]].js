@@ -174,9 +174,11 @@ export async function onRequest({request, env, params, waitUntil}) {
         return json({...project, files: files.results, messages: messages.results.map(row => ({...row, sources: JSON.parse(row.sources)}))});
       }
       if (resource === 'generate' && parts.length === 3 && method === 'POST') {
-        const {prompt, selectedPath, webSearch = false} = await body(request);
+        const {prompt, selectedPath, webSearch = false, researchOnly = false} = await body(request);
         requireValid(typeof prompt === 'string' && prompt.trim() && prompt.length <= 1100 &&
-          (selectedPath === null || validPath(selectedPath)) && typeof webSearch === 'boolean', 400, 'Invalid coding request.');
+          (selectedPath === null || validPath(selectedPath)) && typeof webSearch === 'boolean' &&
+          typeof researchOnly === 'boolean' && (!researchOnly || webSearch && selectedPath === null),
+        400, 'Invalid coding or search request.');
         requireValid(env.AI || webSearch, 503, 'Cloud coding is unavailable. Try a starter page.');
         const day = Math.floor(now() / 86400);
         const slot = await db(`INSERT INTO ai_usage (day,user_id,requests)
@@ -187,7 +189,7 @@ export async function onRequest({request, env, params, waitUntil}) {
         if (slot.requests === 1) {
           waitUntil(db('DELETE FROM ai_usage WHERE day<?', day - 7).run().catch(() => {}));
         }
-        const [history, files] = await env.DB.batch([
+        const [history, files] = researchOnly ? [{results: []}, {results: []}] : await env.DB.batch([
           db('SELECT role,body FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 2', id),
           db('SELECT path,object_key,version FROM files WHERE project_id=? ORDER BY path', id)
         ]);
@@ -197,19 +199,19 @@ export async function onRequest({request, env, params, waitUntil}) {
         const selectedFile = typeof content === 'string' && content.length <= 2100
           ? {path: chosen.path, content} : null;
         const [guidance, search] = await Promise.all([
-          sharedGuidance(db, env.FILES, prompt),
+          researchOnly ? [] : sharedGuidance(db, env.FILES, prompt),
           webSearch ? searchWeb(prompt, env.BRAVE_SEARCH_API_KEY) : null
         ]);
         requireValid(!webSearch || search.sources.length, 502, 'Web search found no usable results. Try a shorter or more specific query.');
         try {
           const result = await generateProposal(env.AI, {
-            prompt, selectedFile,
+            prompt, selectedFile, researchOnly,
             ...(search && {webResults: search.sources.map((source, index) => ({number: index + 1, ...source}))}),
             existingPaths: files.results.map(file => file.path),
             history: history.results.reverse().map(message => ({role: message.role, body: message.body.slice(0, 200)})),
             guidance: guidance.map(item => ({...item, body: item.body.slice(0, 300), reference: item.reference.slice(0, 240)}))
           });
-          return json({...result, selectedVersion: selectedFile ? chosen.version : null,
+          return json({...result, files: researchOnly ? [] : result.files, selectedVersion: selectedFile ? chosen.version : null,
             sources: search?.sources ?? [], searchProvider: search?.provider});
         } catch (error) {
           if (search) return json({answer: /\p{Script=Bengali}/u.test(prompt)
