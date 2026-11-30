@@ -34,3 +34,15 @@ test('aborted and truncated generations never emit a partial file', async () => 
   assert.equal(await generate(mockModel(['{"files":'], 'abort'), context, () => {}), null);
   await assert.rejects(generate(mockModel(['{"files":'], 'length'), context, () => {}), /incomplete/);
 });
+
+test('Bengali landing page request and its English suggestion return complete localized HTML', () => {
+  const bangla = 'একটি সাধারণ HTML ল্যান্ডিং পেজ বানাও';
+  const result = quickStart(bangla, [], null);
+  assert.equal(result.files[0].path, 'index.html');
+  assert.match(result.files[0].content, /<html lang="bn">[\s\S]*<style>[\s\S]*<h1>আপনার পরের আইডিয়ার জন্য একটি জায়গা<\/h1>[\s\S]*<\/html>/);
+  const english = quickStart('Create a simple HTML landing page', ['index.html'], null);
+  assert.equal(english.files[0].path, 'landing-page.html');
+  assert.match(english.files[0].content, /<html lang="en">[\s\S]*A home for your next idea/);
+  assert.doesNotMatch(english.files[0].content, /[\p{Script=Bengali}]/u);
+  assert.equal(quickStart(bangla + ' এবং পেমেন্ট যোগ করো', [], null), null);
+});
