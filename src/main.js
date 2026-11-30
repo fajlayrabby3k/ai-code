@@ -1,4 +1,5 @@
 import './style.css';
+import {quickStart} from './quick-start.js';
 
 const root = document.querySelector('#app');
 const state = {user: null, projects: [], project: null, file: null, proposals: [], busy: false, page: 'studio'};
@@ -135,7 +136,8 @@ function modelStatus() {
     (navigator.gpu ? 'চালুর জন্য প্রস্তুত' : 'এই ব্রাউজারে WebGPU নেই'));
   return el('div', {class: 'model-status'}, el('span', {class: 'dot'}), el('div', {},
     el('strong', {}, 'ব্রাউজার মডেল'), label,
-    el('div', {id: 'model-progress', hidden: !state.busy || !state.progress}, progress)));
+    el('div', {id: 'model-progress', hidden: !state.busy || state.progress?.progress == null}, progress)),
+    state.interrupt && button('থামান', state.interrupt, '', state.stopping));
 }
 async function runPrompt(prompt) {
   if (state.busy) return;
@@ -145,28 +147,61 @@ async function runPrompt(prompt) {
   state.busy = true;
   render();
   try {
-    const {loadModel, generate} = await import('./model.js');
-    const engine = await loadModel(report => {
-      state.progress = {...report, text: 'মডেল লোড হচ্ছে · ' + Math.round(report.progress * 100) + '%'};
-      const meter = document.querySelector('#model-progress');
-      if (meter) {
-        meter.hidden = false;
-        meter.firstChild.value = report.progress;
-        document.querySelector('#model-label').textContent = state.progress.text;
-      }
-    });
-    state.progress = {progress: 1, text: 'কোড তৈরি হচ্ছে…'};
-    render();
     const project = state.project;
     const history = [...project.messages];
     const selectedFile = state.file;
+    const paths = project.files.map(file => file.path);
+    const starter = quickStart(prompt, paths, selectedFile);
+    if (!starter) {
+      state.progress = {text: 'মডেল প্রস্তুত হচ্ছে…'};
+      render();
+    }
     await api(projectPath() + '/messages', 'POST', {role: 'user', body: prompt});
     project.messages.push({role: 'user', body: prompt});
     state.draft = '';
-    const guidance = await api('context', 'POST', {prompt});
-    const result = await generate(engine, {
-      prompt, guidance, history, paths: project.files.map(file => file.path), file: selectedFile
-    });
+    render();
+    let result = starter;
+    if (!result) {
+      const {loadModel, generate} = await import('./model.js');
+      const [modelResult, guidanceResult] = await Promise.allSettled([
+        loadModel(report => {
+          const percent = Math.round(report.progress * 100);
+          state.progress = {progress: report.progress, text: percent < 100
+            ? 'মডেল লোড হচ্ছে · ' + percent + '%'
+            : 'মডেল চালু হচ্ছে…'};
+          const meter = document.querySelector('#model-progress');
+          meter.hidden = percent >= 100;
+          meter.firstChild.value = report.progress;
+          document.querySelector('#model-label').textContent = state.progress.text;
+        }),
+        api('context', 'POST', {prompt})
+      ]);
+      if (modelResult.status === 'rejected') throw modelResult.reason;
+      if (guidanceResult.status === 'rejected') throw guidanceResult.reason;
+      const engine = modelResult.value;
+      const guidance = guidanceResult.value;
+      state.progress = {text: 'কোড তৈরি হচ্ছে…'};
+      state.interrupt = () => {
+        state.stopping = true;
+        engine.interruptGenerate();
+        render();
+      };
+      render();
+      let lastUpdate = 0;
+      const started = Date.now();
+      result = await generate(engine, {prompt, guidance, history, paths, file: selectedFile}, length => {
+        const time = Date.now();
+        if (time - lastUpdate < 500 || state.stopping) return;
+        lastUpdate = time;
+        state.progress = {text: `কোড তৈরি হচ্ছে · ${Math.round((time - started) / 1000)} সেকেন্ড · ${length} অক্ষর`};
+        document.querySelector('#model-label').textContent = state.progress.text;
+      });
+      state.progress = {text: 'চালু আছে'};
+      if (state.stopping || !result) {
+        state.draft = prompt;
+        return;
+      }
+    }
     const proposals = result.files.map(file => {
       const existing = project.files.find(item => item.path === file.path);
       if (existing && (selectedFile?.path !== file.path || selectedFile.content.length > 2100)) return null;
@@ -174,21 +209,20 @@ async function runPrompt(prompt) {
     }).filter(Boolean);
     const skipped = proposals.length < result.files.length
       ? '\n\nকিছু বিদ্যমান ফাইলের প্রস্তাব বাদ গেছে। সম্পাদনার আগে ফাইলটি খুলুন এবং বড় ফাইল হলে বর্তমান সংস্করণটি সরাসরি ব্যবহার করুন।' : '';
-    const answer = (result.answer || 'ফাইলের প্রস্তাব নিচে দেখুন।') + skipped;
+    const noFiles = proposals.length ? '' : '\n\nপর্যালোচনার জন্য কোনো ফাইল প্রস্তাব আসেনি।';
+    const answer = (result.answer || (proposals.length ? 'ফাইলের প্রস্তাব দেখুন।' : '')) + skipped + noFiles;
     await api(projectPath() + '/messages', 'POST', {role: 'assistant', body: answer});
     project.messages.push({role: 'assistant', body: answer});
     state.proposals = proposals;
-    state.progress = {progress: 1, text: 'চালু আছে'};
   } catch (error) {
-    state.busy = false;
+    state.draft = prompt;
     if (state.progress?.text !== 'চালু আছে') state.progress = null;
-    render();
     throw error;
   } finally {
-    if (state.busy) {
-      state.busy = false;
-      render();
-    }
+    state.busy = false;
+    state.stopping = false;
+    state.interrupt = null;
+    render();
   }
 }
 function snippet(content) {
