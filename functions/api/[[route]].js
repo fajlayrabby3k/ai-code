@@ -195,8 +195,8 @@ export async function onRequest({request, env, params, waitUntil}) {
           const {sources, fetched} = await searchImages(images.query);
           const bengali = /\p{Script=Bengali}/u.test(prompt);
           const answer = !fetched
-            ? (bengali ? 'অ্যাপে ছবি আনা যায়নি। নিচের লিংক খুলে ছবি খুঁজতে পারবেন।'
-              : 'Image results could not be loaded. Open the link below to search for images.')
+            ? (bengali ? 'অ্যাপে ছবি আনা যায়নি। একই বিষয়ের ছবি দেখতে নিচের সার্চ লিংক খুলুন।'
+              : 'Image results could not be loaded. Open a search link below to find images on the source site.')
             : images.example
               ? (bengali ? 'বিষয় উল্লেখ করা হয়নি, তাই প্রকৃতির কিছু নমুনা ছবি দিলাম।'
                 : 'Here are sample nature images. Include a subject to narrow your search.')

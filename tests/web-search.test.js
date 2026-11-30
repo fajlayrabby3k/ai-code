@@ -40,6 +40,7 @@ test('image lookup recognizes the reported Bengali prompt and keeps coding reque
   assert.deepEqual(imageSearchQuery('অনলাইন থেকে ইমেজ খুজে দাও'),
     {query: 'nature landscape', example: true});
   assert.deepEqual(imageSearchQuery('ফুলের ছবি খুঁজে দাও'), {query: 'flowers', example: false});
+  assert.deepEqual(imageSearchQuery('আনপ্লাশ থেকে লাল গোলাপের ফ্রি ছবি খুঁজে দাও'), {query: 'red roses', example: false});
   assert.deepEqual(imageSearchQuery('Find photos of mountain lakes online'), {query: 'mountain lakes', example: false});
   assert.equal(imageSearchQuery('ছবি ডাউনলোড করার পাইথন স্ক্রিপ্ট তৈরি করো'), null);
 });
@@ -49,6 +50,7 @@ test('Commons search preserves original image and thumbnail URLs and rejects unr
   const original = 'https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg';
   const thumbnail = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/Example.jpg/320px-Example.jpg';
   const result = await searchImages('flowers', async url => {
+    if (url.hostname === 'api.openverse.org') return new Response(null, {status: 503});
     assert.equal(url.hostname, 'commons.wikimedia.org');
     assert.equal(url.searchParams.get('gsrsearch'), 'flowers filetype:bitmap');
     return Response.json({query: {pages: [{title: 'File:Example.jpg', index: 1,
@@ -60,5 +62,26 @@ test('Commons search preserves original image and thumbnail URLs and rejects unr
   assert.equal(sanitizeSources([{title: 'Unsafe', url: original, thumbnail: 'https://example.com/pixel.png'}])[0].thumbnail, undefined);
   const unavailable = await searchImages('flowers', async () => new Response(null, {status: 503}));
   assert.equal(unavailable.fetched, false);
-  assert.equal(new URL(unavailable.sources[0].url).hostname, 'commons.wikimedia.org');
+  assert.deepEqual(unavailable.sources.map(source => new URL(source.url).hostname),
+    ['www.pexels.com', 'unsplash.com', 'commons.wikimedia.org']);
+});
+
+
+test('Openverse provides licensed direct images without an API key and includes public stock searches', async () => {
+  const {searchImages} = await import('../lib/web-search.js');
+  const image = 'https://live.staticflickr.com/1234/example.jpg';
+  const result = await searchImages('red roses', async (url, options) => {
+    assert.equal(url.origin, 'https://api.openverse.org');
+    assert.equal(url.searchParams.get('q'), 'red roses');
+    assert.equal(options.headers.Authorization, undefined);
+    return Response.json({results: [{
+      title: 'Garden roses', foreign_landing_url: 'https://www.flickr.com/photos/example',
+      creator: 'Example photographer', license: 'by', url: image
+    }]});
+  });
+  assert.equal(result.fetched, true);
+  assert.equal(result.sources[0].downloadUrl, image);
+  assert.equal(result.sources[0].snippet, 'Example photographer · BY · Openverse');
+  assert.equal(result.sources[1].url, 'https://www.pexels.com/search/red%20roses/');
+  assert.equal(result.sources[2].url, 'https://unsplash.com/s/photos/red-roses');
 });
